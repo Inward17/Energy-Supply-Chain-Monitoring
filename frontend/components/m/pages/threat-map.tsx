@@ -36,7 +36,7 @@ export function ThreatMapPage() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="font-mono text-[11px] text-dim">
+        <span className="font-mono text-xs text-dim">
           {chokepoints.length} chokepoints
         </span>
         <div role="group" aria-label="Map layers" className="flex flex-wrap gap-2">
@@ -47,7 +47,7 @@ export function ThreatMapPage() {
       <div className="flex flex-wrap gap-4 lg:gap-5">
         <div className="relative min-h-[460px] min-w-0 flex-[3_1_560px] overflow-hidden rounded-[18px] border border-line lg:min-h-[680px]">
           <MapView chokepoints={sorted} showHalos={halos} selected={sel?.name ?? null} onSelect={setSelected} />
-          <div className="pointer-events-none absolute bottom-6 left-3 z-[500] hidden gap-3.5 rounded-xl border border-edge bg-[var(--x-10161d)]/95 px-3.5 py-2.5 font-mono text-[11px] text-muted sm:flex">
+          <div className="pointer-events-none absolute bottom-6 left-3 z-[500] hidden gap-3.5 rounded-xl border border-edge bg-[var(--x-10161d)]/95 px-3.5 py-2.5 font-mono text-xs text-muted sm:flex">
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-safe" />&lt; 0.40</span>
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-orange" />0.40–0.70</span>
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-crit" />&gt; 0.70</span>
@@ -67,11 +67,11 @@ export function ThreatMapPage() {
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="flex flex-col gap-1 rounded-[10px] bg-well p-2.5">
-                  <span className="font-mono text-[10px] text-dim">SDI SHARE</span>
+                  <span className="text-xs text-dim">SDI share</span>
                   <span className="text-[15px] font-semibold text-head">{fmt(sel.sdi_contribution, 1)} pts</span>
                 </div>
                 <div className={`flex flex-col gap-1 rounded-[10px] p-2.5 ${sel.vessels_current != null ? "bg-well" : "hatch-card"}`}>
-                  <span className="font-mono text-[10px] text-dim">TANKERS/DAY · 2025 AVG</span>
+                  <span className="text-xs text-dim">Tankers/day · 2025 avg</span>
                   <span className={`text-[15px] font-semibold ${sel.vessels_current != null ? "text-head" : "text-faint"}`}>
                     {sel.vessels_current != null ? `${sel.vessels_current} / ${sel.vessels_baseline}` : "no data"}
                   </span>

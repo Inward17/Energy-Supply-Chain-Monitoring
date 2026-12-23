@@ -1,14 +1,14 @@
 "use client"
 
-import { REGIONS, FEED_COLOR, components, feedHealth, healthSummary, useData } from "./data"
+import { REGIONS, FEED_COLOR, components, useData, useHealth } from "./data"
 import { Eyebrow } from "./ui"
 import { useTheme } from "./theme"
 
 /** Data-health checklist (desktop popover + mobile sheet share it). */
 export function HealthPanel() {
   const { live, failed, refresh, lastOk } = useData()
-  const s = healthSummary(live, failed)
-  const feeds = feedHealth(live)
+  const s = useHealth()
+  const feeds = s.feeds
 
   if (failed) {
     return (
@@ -72,12 +72,12 @@ export function HealthPanel() {
               <div className="flex flex-1 flex-col gap-1">
                 <div className="flex justify-between gap-2">
                   <span className={`text-sm ${bad ? "font-semibold text-head" : "text-fg"}`}>{f.name}</span>
-                  <span className="font-mono text-[11px]" style={{ color: bad ? FEED_COLOR[f.state] : "var(--x-94a0af)" }}>
+                  <span className="font-mono text-xs" style={{ color: bad ? FEED_COLOR[f.state] : "var(--x-94a0af)" }}>
                     {f.state === "ok" ? "LIVE" : f.state === "stale" ? "STALE" : "OFFLINE"}
                   </span>
                 </div>
                 {bad && <span className="text-xs leading-snug text-muted">{f.detail}</span>}
-                {f.feeds && <span className="font-mono text-[11px] text-faint">feeds: {f.feeds}</span>}
+                {f.feeds && <span className="font-mono text-xs text-faint">feeds: {f.feeds}</span>}
               </div>
             </li>
           )
@@ -135,7 +135,7 @@ export function FilterPanel({ onDone }: { onDone?: () => void }) {
           onChange={(e) => setFilters({ minSeverity: Number(e.target.value) / 100 })}
           className="h-7 w-full accent-accent"
         />
-        <div className="flex justify-between font-mono text-[10px] text-faint">
+        <div className="flex justify-between font-mono text-xs text-faint">
           <span>show all</span>
           <span>critical only</span>
         </div>

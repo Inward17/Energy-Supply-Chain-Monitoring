@@ -21,6 +21,7 @@ Sentinel returns `{"events":[...]}` → list; types normalised to a fixed set,
 severity/confidence clamped, text truncated. Backtest takes the max-severity
 event per day (`run_backtest.pick_day_event`).
 
-**Data health** (frontend `feedHealth`): transits ok/partial/down; news stale >24 h;
+**Data health** (frontend `feedHealth`): transits ok/partial/down; news stale when nothing was scored for
+24 h (`event_source_at` only dates the event driving the score);
 market stale >3 calendar days; Gemini configured. Missing vessel term is shown
 as "no data", never as 0.

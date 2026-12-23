@@ -19,8 +19,8 @@ const plexMono = IBM_Plex_Mono({
 })
 
 export const metadata: Metadata = {
-  title: 'MERIDIAN · Resilience OS',
-  description: 'Energy supply-chain resilience command centre.',
+  title: 'MERIDIAN · Oil supply risk for India',
+  description: 'Tracks risk at eight oil chokepoints, ranks replacement crude, and projects how long India’s strategic reserve would last.',
 }
 
 export const viewport: Viewport = {

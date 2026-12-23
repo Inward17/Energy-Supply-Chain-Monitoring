@@ -113,8 +113,8 @@ export function WarRoomPage() {
               onClick={() => { setSid(x.id); setFacts(null); setAi(null); setAiState("idle") }}
               className={`flex w-[200px] shrink-0 flex-col gap-1.5 rounded-[14px] border p-4 text-left lg:w-auto ${on ? "border-orange bg-orange-soft" : "border-line bg-panel"}`}
             >
-              <span className={`font-mono text-[10px] tracking-[0.1em] ${on ? "text-orange" : "text-dim"}`}>
-                SCENARIO {x.id}{live ? ` · LIVE RISK ${live.risk_score.toFixed(2)}` : ""}
+              <span className={`text-xs ${on ? "text-orange" : "text-dim"}`}>
+                Scenario {x.id}{live ? ` · live risk ${live.risk_score.toFixed(2)}` : ""}
               </span>
               <span className="text-[15px] font-bold text-head">{x.short}</span>
               <span className="text-xs text-muted">{x.volume} mbpd to India at stake</span>
@@ -125,12 +125,12 @@ export function WarRoomPage() {
 
       <div className="panel flex flex-col gap-3 rounded-[14px] px-4 py-3.5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-muted">
-          <span>Refinery <strong className="text-head">{refinery.split(" (")[0]}</strong></span><span className="text-[var(--x-3a4656)]">·</span>
-          <span>Optimise <strong className="text-head">{mode === "cost" ? "cost" : "time"}</strong></span><span className="text-[var(--x-3a4656)]">·</span>
-          <span>Excluded <strong className="text-head">{excluded.length}</strong></span><span className="text-[var(--x-3a4656)]">·</span>
+          <span>Refinery <strong className="text-head">{refinery.split(" (")[0]}</strong></span><span aria-hidden="true" className="text-faint">·</span>
+          <span>Optimise <strong className="text-head">{mode === "cost" ? "cost" : "time"}</strong></span><span aria-hidden="true" className="text-faint">·</span>
+          <span>Excluded <strong className="text-head">{excluded.length}</strong></span><span aria-hidden="true" className="text-faint">·</span>
           <span>Levers <strong className="text-head">{levers.run}/{levers.ind}/{levers.trans}%</strong></span>
-          <button type="button" onClick={() => setEdit((v) => !v)} aria-expanded={edit} className="font-semibold text-accent">{edit ? "Done" : "Edit parameters"}</button>
-          <button type="button" onClick={() => void simulate()} disabled={busy} className="ml-auto hidden h-11 items-center gap-2 rounded-[10px] bg-crit px-5 text-sm font-bold text-[var(--x-1c0f11)] disabled:opacity-60 lg:flex">
+          <button type="button" onClick={() => setEdit((v) => !v)} aria-expanded={edit} className="textlink font-semibold text-accent">{edit ? "Done" : "Edit parameters"}</button>
+          <button type="button" onClick={() => void simulate()} disabled={busy} className="ml-auto hidden h-11 items-center gap-2 rounded-[10px] bg-crit px-5 text-sm font-bold text-[var(--x-06121f)] disabled:opacity-60 lg:flex">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5l12 7-12 7z" /></svg>
             {busy ? "Simulating…" : "Simulate"}
           </button>
@@ -153,13 +153,21 @@ export function WarRoomPage() {
           </div>
         )}
       </div>
-      <button type="button" onClick={() => void simulate()} disabled={busy} className="flex h-[52px] items-center justify-center gap-2 rounded-xl bg-crit text-[15px] font-bold text-[var(--x-1c0f11)] disabled:opacity-60 lg:hidden">
+      <button type="button" onClick={() => void simulate()} disabled={busy} className="flex h-[52px] items-center justify-center gap-2 rounded-xl bg-crit text-[15px] font-bold text-[var(--x-06121f)] disabled:opacity-60 lg:hidden">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5l12 7-12 7z" /></svg>
         {busy ? "Simulating…" : "Simulate"}
       </button>
 
       {err && <ErrorNote message={err} onRetry={() => void simulate()} />}
-      {!facts && !busy && !err && <Panel className="p-6 text-sm text-dim">Pick a scenario and press Simulate. The brief appears as soon as the models finish; the AI narrative follows.</Panel>}
+      {!facts && !busy && !err && <Panel className="flex flex-col gap-3 p-6 text-sm text-muted">
+        <h2 className="text-[15px] font-bold text-head">Simulate builds a brief for “{sc.short}”</h2>
+        <ul className="flex list-disc flex-col gap-1.5 pl-[18px]">
+          <li>How long the strategic reserve lasts, with and without demand cuts</li>
+          <li>The best replacement crude: landed cost, arrival time and route risk</li>
+          <li>GDP and inflation impact if nothing is done</li>
+        </ul>
+        <p className="text-dim">The numbers appear first. An AI-written narrative follows.</p>
+      </Panel>}
 
       {facts && !s && (
         <Panel className="flex flex-col gap-2 p-6">
@@ -174,7 +182,7 @@ export function WarRoomPage() {
           <Panel as="article" className="flex min-w-0 flex-[3_1_520px] flex-col gap-4 p-5 lg:p-[26px]">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <h2 id="brief-h" className="text-lg font-bold text-head [font-stretch:108%] lg:text-xl">Brief · {sc.short}</h2>
-              <span className={`flex items-center gap-2 rounded-full border px-2.5 py-1 font-mono text-[11px] ${
+              <span className={`flex items-center gap-2 rounded-full border px-2.5 py-1 font-mono text-xs ${
                 aiState === "pending" ? "border-[var(--x-24405f)] bg-[var(--x-121a24)] text-accent-hi" : aiState === "failed" ? "border-crit-line bg-crit-soft text-crit-text" : "border-safe-line bg-safe-soft text-safe"
               }`}>
                 <span className="h-1.5 w-1.5 rounded-full" style={{ background: aiState === "pending" ? "var(--x-5aaeff)" : aiState === "failed" ? "var(--x-ff5a5f)" : "var(--x-3fcf8e)" }} />
@@ -226,7 +234,7 @@ export function WarRoomPage() {
                 )}
               </div>
             )}
-            <span className="text-[11px] text-faint">Facts above come straight from the models; the AI narrative is added when ready and never blocks the brief.</span>
+            <span className="text-xs text-faint">Facts above come straight from the models; the AI narrative is added when ready and never blocks the brief.</span>
             <div className="grid grid-cols-2 gap-2.5 print:hidden">
               <button type="button" onClick={() => window.print()} className="min-h-11 rounded-[10px] border border-edge bg-[var(--x-0f141a)] text-[13px] text-head">Export PDF</button>
               <button type="button" onClick={() => void copy()} className="min-h-11 rounded-[10px] border border-edge bg-[var(--x-0f141a)] text-[13px] text-head">{copied ? "Copied" : "Copy link"}</button>

@@ -178,8 +178,8 @@ export function Gauge({ score, band }: { score: number; band?: SdiBand }) {
       <div className="absolute inset-x-0 top-[54px] flex flex-col items-center gap-1.5">
         <span className="text-[64px] font-[300] leading-[0.9] tracking-[-0.04em] text-head">{score.toFixed(1)}</span>
         <span
-          className="rounded-md px-2 py-[3px] font-mono text-[11px] font-semibold tracking-[0.1em]"
-          style={{ background: `color-mix(in srgb, ${b.on} 14%, transparent)`, color: b.text }}
+          className="rounded-md px-2 py-[3px] font-mono text-xs font-semibold"
+          style={{ background: `color-mix(in srgb, ${b.on} 10%, transparent)`, color: b.text }}
         >
           {b.band}
         </span>

@@ -187,7 +187,7 @@ const DAY = 24 * 3600 * 1000
 
 /** Per-feed status derived from /api/metrics/live. Thresholds follow the canvas:
  *  events 24 h, market 1 trading day (≈3 calendar days over a weekend). */
-export function feedHealth(live: LiveMetrics | null): Feed[] {
+export function feedHealth(live: LiveMetrics | null, events: RiskEvent[] = []): Feed[] {
   if (!live) return []
   const feeds: Feed[] = []
 
@@ -204,7 +204,10 @@ export function feedHealth(live: LiveMetrics | null): Feed[] {
     at: live.vessel_source_at,
   })
 
-  const evAge = ageMs(live.event_source_at)
+  // Freshness is when news was last scored. event_source_at dates the event that
+  // sets the score, which can be days old while the feed itself is fine.
+  const scoredAt = events.reduce<string | null>((m, e) => (!m || new Date(e.scored_at) > new Date(m) ? e.scored_at : m), null) ?? live.event_source_at
+  const evAge = ageMs(scoredAt)
   feeds.push({
     key: "news",
     name: "News & Sentinel scoring",
@@ -212,9 +215,9 @@ export function feedHealth(live: LiveMetrics | null): Feed[] {
     detail:
       evAge == null
         ? "No scored events yet."
-        : `Newest event ${new Date(live.event_source_at!).toUTCString().slice(5, 22)} UTC${evAge > DAY ? " — expected hourly." : ""}`,
+        : `Last scored ${new Date(scoredAt!).toUTCString().slice(5, 22)} UTC${evAge > DAY ? " — expected hourly." : ""}`,
     feeds: `geopolitical · ${Math.round((live.w1 ?? 0.5) * 100)}%`,
-    at: live.event_source_at,
+    at: scoredAt,
   })
 
   const mk = live.market_status ?? "unavailable"
@@ -244,10 +247,10 @@ export function feedHealth(live: LiveMetrics | null): Feed[] {
   return feeds
 }
 
-export function healthSummary(live: LiveMetrics | null, failed: boolean) {
-  if (failed) return { level: "offline" as const, label: "Backend offline", live: 0, total: 6, problems: [] as Feed[] }
-  if (!live) return { level: "checking" as const, label: "Checking…", live: 0, total: 6, problems: [] as Feed[] }
-  const feeds = feedHealth(live)
+export function healthSummary(live: LiveMetrics | null, failed: boolean, events: RiskEvent[] = []) {
+  if (failed) return { level: "offline" as const, label: "Backend offline", live: 0, total: 6, problems: [] as Feed[], feeds: [] as Feed[] }
+  if (!live) return { level: "checking" as const, label: "Checking…", live: 0, total: 6, problems: [] as Feed[], feeds: [] as Feed[] }
+  const feeds = feedHealth(live, events)
   const problems = feeds.filter((f) => f.state !== "ok")
   const ok = feeds.length - problems.length
   return {
@@ -256,7 +259,13 @@ export function healthSummary(live: LiveMetrics | null, failed: boolean) {
     live: ok,
     total: feeds.length,
     problems,
+    feeds,
   }
+}
+
+export function useHealth() {
+  const { live, failed, events } = useData()
+  return healthSummary(live, failed, events)
 }
 
 export const FEED_COLOR: Record<FeedState, string> = { ok: "var(--x-3fcf8e)", stale: "var(--x-f2c14e)", down: "var(--x-ff5a5f)" }
