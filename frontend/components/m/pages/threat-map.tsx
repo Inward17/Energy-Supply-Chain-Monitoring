@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic"
 import { useState } from "react"
-import { feedHealth, useData } from "../data"
+import { useData } from "../data"
 import { useDetail } from "../detail"
 import { Eyebrow, Panel, Ring, fmt, riskText } from "../ui"
 
@@ -12,15 +12,12 @@ const MapView = dynamic(() => import("../map-view"), {
 })
 
 export function ThreatMapPage() {
-  const { chokepoints, vessels, live } = useData()
+  const { chokepoints } = useData()
   const open = useDetail()
   const sorted = [...chokepoints].sort((a, b) => b.risk_score - a.risk_score)
   const [selected, setSelected] = useState<string | null>(null)
   const sel = sorted.find((c) => c.name === selected) ?? sorted[0]
   const [halos, setHalos] = useState(true)
-  const ais = feedHealth(live).find((f) => f.key === "ais")
-  const aisOk = ais?.state === "ok" && vessels.length > 0
-  const [showVessels, setShowVessels] = useState(true)
 
   const chip = (on: boolean, label: string, onClick?: () => void, disabled = false) => (
     <button
@@ -40,23 +37,16 @@ export function ThreatMapPage() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="font-mono text-[11px] text-dim">
-          {chokepoints.length} chokepoints · {aisOk ? `${vessels.length} vessels live` : `0 vessels (AIS ${ais?.state === "stale" ? "partial" : "offline"})`}
+          {chokepoints.length} chokepoints
         </span>
         <div role="group" aria-label="Map layers" className="flex flex-wrap gap-2">
           {chip(halos, "Risk halos", () => setHalos((v) => !v))}
-          {chip(aisOk && showVessels, aisOk ? "Vessels" : "Vessels · offline", () => setShowVessels((v) => !v), !aisOk)}
         </div>
       </div>
 
       <div className="flex flex-wrap gap-4 lg:gap-5">
         <div className="relative min-h-[460px] min-w-0 flex-[3_1_560px] overflow-hidden rounded-[18px] border border-line lg:min-h-[680px]">
-          <MapView chokepoints={sorted} vessels={vessels} showHalos={halos} showVessels={aisOk && showVessels} selected={sel?.name ?? null} onSelect={setSelected} />
-          {!aisOk && (
-            <div role="status" className="pointer-events-none absolute left-14 top-3 z-[500] flex max-w-[calc(100%-5rem)] items-center gap-2.5 rounded-xl border border-crit-line bg-[var(--x-1c0f11)]/95 px-3.5 py-2.5 text-xs text-fg">
-              <span className="h-2 w-2 shrink-0 rounded-full bg-crit" />
-              Vessel layer unavailable — {ais?.detail}
-            </div>
-          )}
+          <MapView chokepoints={sorted} showHalos={halos} selected={sel?.name ?? null} onSelect={setSelected} />
           <div className="pointer-events-none absolute bottom-6 left-3 z-[500] hidden gap-3.5 rounded-xl border border-edge bg-[var(--x-10161d)]/95 px-3.5 py-2.5 font-mono text-[11px] text-muted sm:flex">
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-safe" />&lt; 0.40</span>
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-orange" />0.40–0.70</span>
@@ -80,10 +70,10 @@ export function ThreatMapPage() {
                   <span className="font-mono text-[10px] text-dim">SDI SHARE</span>
                   <span className="text-[15px] font-semibold text-head">{fmt(sel.sdi_contribution, 1)} pts</span>
                 </div>
-                <div className={`flex flex-col gap-1 rounded-[10px] p-2.5 ${aisOk ? "bg-well" : "hatch-card"}`}>
-                  <span className="font-mono text-[10px] text-dim">TRANSITS</span>
-                  <span className={`text-[15px] font-semibold ${aisOk ? "text-head" : "text-faint"}`}>
-                    {aisOk && sel.vessels_current != null ? `${sel.vessels_current} / ${sel.vessels_baseline}` : "no AIS"}
+                <div className={`flex flex-col gap-1 rounded-[10px] p-2.5 ${sel.vessels_current != null ? "bg-well" : "hatch-card"}`}>
+                  <span className="font-mono text-[10px] text-dim">TANKERS/DAY · 2025 AVG</span>
+                  <span className={`text-[15px] font-semibold ${sel.vessels_current != null ? "text-head" : "text-faint"}`}>
+                    {sel.vessels_current != null ? `${sel.vessels_current} / ${sel.vessels_baseline}` : "no data"}
                   </span>
                 </div>
               </div>

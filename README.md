@@ -37,7 +37,7 @@ India imports over 85% of its crude oil. Its Strategic Petroleum Reserve holds a
 The platform:
 
 - **Watches** energy news (GDELT, with NewsData / GNews / NewsAPI fallbacks) and scores it with Gemini
-- **Detects** shipping anomalies from live AIS vessel telemetry (AISStream.io)
+- **Detects** tanker traffic collapsing at chokepoints from IMF PortWatch daily transit counts
 - **Routes** replacement supply around the blockade using a Neo4j knowledge graph and real sea routes
 - **Calculates** landed cost and lead time for every alternative, and says when a route could not be verified
 - **Projects** how long the SPR lasts, with and without demand-management levers, and the GDP/inflation cost of any gap
@@ -52,14 +52,14 @@ Every model states its assumptions next to its result. How each number is calcul
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
 │                          EXTERNAL WORLD                              │
-│  GDELT · NewsData · GNews · NewsAPI   AISStream.io   Yahoo Finance   │
+│  GDELT · NewsData · GNews · NewsAPI                  Yahoo Finance   │
 │  IMF PortWatch                        Gemini API                     │
 └──────────┬─────────────────────┬──────────────────┬─────────────────┘
            ▼                     ▼                  ▼
 ┌──────────────────────────────────────────────────────────────────────┐
 │  INGESTION — cron_worker.py, run hourly by GitHub Actions (ingest.yml)│
 │  or in-process on the API with RUN_WORKER=1                          │
-│  market · freight · news · Sentinel scoring · SDI snapshot · AIS     │
+│  market · freight · news · Sentinel scoring · SDI · tanker transits  │
 └──────────┬───────────────────────────────────────────────────────────┘
            ▼
 ┌──────────────────────────────────────────────────────────────────────┐
@@ -84,7 +84,7 @@ Every model states its assumptions next to its result. How each number is calcul
 
 ### Core Design Principle: Shadow Cache Architecture
 
-External data APIs are called **only by the ingestion job**. The dashboard reads Postgres and Neo4j, so a GDELT rate limit or an AIS outage shows up as a stale or "no data" feed in the data-health panel, never as a hung page. The one exception is the War Room brief, which calls Gemini on request; it is rate-limited and cached for 30 minutes per scenario.
+External data APIs are called **only by the ingestion job**. The dashboard reads Postgres and Neo4j, so a GDELT rate limit or a PortWatch outage shows up as a stale or "no data" feed in the data-health panel, never as a hung page. The one exception is the War Room brief, which calls Gemini on request; it is rate-limited and cached for 30 minutes per scenario.
 
 ---
 
@@ -102,7 +102,7 @@ External data APIs are called **only by the ingestion job**. The dashboard reads
 | Marine routing | `searoute` | Sea-lane distances, with blocked passages restricted |
 | Market data | `yfinance` | Brent, Henry Hub, USO, XLE, BOAT (freight proxy) |
 | News | GDELT Doc 2.0 + NewsData.io / GNews / NewsAPI | Headlines, with keyed fallbacks when GDELT throttles |
-| Vessels | AISStream.io WebSocket | Live tanker positions |
+| Tanker traffic | IMF PortWatch | Daily transits per chokepoint, port congestion |
 | Resilience | `tenacity` | Exponential backoff on external calls |
 | Hosting | Cloudflare Pages · Render · Neon · Neo4j AuraDB | Free-tier production stack |
 | CI | GitHub Actions | Frontend/backend CI, CodeQL, hourly ingestion, Dependabot |
@@ -123,7 +123,7 @@ energy-supply-chain/
 │   └── src/
 │       ├── agents/                 # sentinel, modeler, fixer, spr, briefing
 │       ├── database/               # PostgreSQL & Neo4j layers
-│       ├── ingestion/              # GDELT, news fallbacks, AIS, market, freight, PortWatch
+│       ├── ingestion/              # GDELT, news fallbacks, market, freight, PortWatch
 │       └── utils/                  # constants, metrics, schemas, rate_limit
 │
 ├── frontend/                       # MERIDIAN UI (Next.js static export)
@@ -152,7 +152,6 @@ energy-supply-chain/
 yfinance ───────────────► market_trawler / freight_trawler ──► market_prices
 GDELT (3 rotating queries) ─► gdelt_collector ──► news_cache
    └─ on 429: NewsData → GNews → NewsAPI (daily quotas tracked in provider_quota)
-AISStream WebSocket ────► ais_streamer (600 s window, 429 retry) ──► vessel_telemetry
 IMF PortWatch (12 h) ───► portwatch_trawler ──► port congestion on ExportPort nodes
 ```
 
@@ -203,7 +202,7 @@ Exposes the agents as REST endpoints for the UI.
 
 Endpoints: `/healthz`, `/api/metrics/live`,
 `/api/risk/{events,events/{id},chokepoints[/{name}],producers[/{name}],sdi-timeline}`,
-`/api/market/{prices,vessels}`, `/api/config/{chokepoints,refineries,grades}`,
+`/api/market/prices`, `/api/config/{chokepoints,refineries,grades}`,
 `POST /api/orchestrator/{reroute,spr,war-room}`, `/api/backtest/{jobs,trigger,{event}}`.
 
 ---
@@ -213,14 +212,13 @@ Endpoints: `/healthz`, `/api/metrics/live`,
 | Job | Cadence | Steps |
 |---|---|---|
 | Cycle | `CRON_INTERVAL_MINUTES` (60) | market → freight → news → Sentinel → SDI snapshot |
-| AIS | `AIS_INTERVAL_MINUTES` (60) | AIS snapshot → SDI snapshot |
 | PortWatch | 12 h | port congestion |
-| Retention | 24 h | trim old vessel telemetry |
+| Retention | 24 h | clear the legacy AIS table |
 
 - Each scheduled step runs in its own thread with a per-step lock, so one
   stalled API cannot block the others; a cross-process file lock stops two
   workers running at once.
-- `--once` runs one cycle and exits; `--once --with ais,portwatch,retention`
+- `--once` runs one cycle and exits; `--once --with portwatch,retention`
   adds the timer jobs (this is what the GitHub Actions `ingest` workflow runs).
 - `--backfill` loads 24 h of news.
 - With `RUN_WORKER=1` the API runs the same scheduler in-process.
@@ -247,25 +245,12 @@ Queries the **GDELT Doc 2.0 API** (free, no auth) for energy-relevant news.
 
 ---
 
-#### `src/ingestion/ais_streamer.py` — AIS Vessel Telemetry
+#### `src/ingestion/portwatch_trawler.py` — IMF PortWatch
 
-Collects tanker positions from **AISStream.io** in six strategic bounding boxes.
-
-| Region | Geographic Area |
-|---|---|
-| Strait of Hormuz | 23°–28°N, 55°–59°E |
-| Bab-el-Mandeb | 11°–15°N, 41°–46°E |
-| Suez Canal | 28°–32°N, 31°–34°E |
-| Strait of Malacca | 2°S–6°N, 100°–106°E |
-| Turkish Straits | 40.5°–41.5°N, 28.5°–30°E |
-| Cape of Good Hope | 36°–32°S, 17°–21°E |
-
-- Collects for `AIS_SNAPSHOT_SECONDS` (600 s). Ship *type* arrives only in
-  Type-5 messages broadcast about every 6 minutes, so shorter windows classify
-  few vessels. Learned types persist in `vessel_type_registry`.
-- An HTTP 429 at the handshake is retried after 30 / 90 / 180 s instead of
-  losing the window.
-- Filters invalid coordinates and labels each vessel with its region.
+Daily tanker transits for all eight chokepoints (the SDI vessel term) and
+tanker port calls for the export terminals (port congestion). One request per
+dataset; the shared per-minute quota is retried rather than read as "no data".
+Published about 3 days behind. Replaced AISStream, which closed on 31 Dec 2026.
 
 ---
 
@@ -291,7 +276,7 @@ migrations) and runs on every boot.
 |---|---|
 | `news_cache` | Headlines; `processed` controls Sentinel batching |
 | `risk_events` | Scored incidents: type, severity, confidence, chokepoints (direct/indirect), producers, summary, `source_urls`, `sources_verified` |
-| `vessel_telemetry` / `vessel_type_registry` | AIS positions; learned ship types |
+| `chokepoint_transits` | Daily tanker transits per chokepoint (PortWatch) |
 | `market_prices` | OHLCV per ticker |
 | `sdi_snapshots` | Canonical SDI timeline written by the worker |
 | `backtest_jobs`, `risk_events_backtest` | Historical replay jobs and their events |
@@ -340,8 +325,8 @@ bands: LOW <30 · MODERATE <50 · ELEVATED <65 · SEVERE <80 · CRITICAL
 ```
 
 Event risk decays toward a 0.05 baseline with a half-life set by disruption
-type, and aggregates by `max`, so one event explains each score. Vessel density
-is a self-calibrated tanker share. Details: [`docs/algorithms.md`](docs/algorithms.md) §1–3.
+type, and aggregates by `max`, so one event explains each score. The vessel
+term is tanker transits against the 2025 average. Details: [`docs/algorithms.md`](docs/algorithms.md) §1–3.
 
 **Important limitation:** the 0.70 producer-to-chokepoint transit discount is
 uniform across producer/chokepoint pairs; it does not yet model each producer's
@@ -404,7 +389,7 @@ five-tab bar (Overview · Map · Risk · Markets · Respond) with sub-switches.
 | Page | What it shows |
 |---|---|
 | **Overview** | SDI gauge and band, the four components, what is driving the score, chokepoint dials, alerts, data health. Degrades to the remaining feeds if the SDI feed fails. |
-| **Threat Map** | Leaflet map of chokepoint risk and live vessel positions |
+| **Threat Map** | Leaflet map of chokepoint risk, with tankers per day against the 2025 average |
 | **Risk** | Event feed with filters, SDI timeline, chokepoint and producer matrices |
 | **Markets** | Brent vs its 30-day trend, other instruments, freight stress; missing prices read "Unavailable" |
 | **Reroute** | Ranked alternative supply with route basis, sanctioned labels and ranking mode |
@@ -420,7 +405,7 @@ arithmetic behind it:
         "export routes cross Strait of Hormuz"
 ```
 
-A data-health panel reports each feed (AIS, news, market, Gemini) as ok,
+A data-health panel reports each feed (tanker transits, news, market, graph, Gemini) as ok,
 partial, stale or down, and the shared data provider tracks failures per feed.
 
 ---
@@ -485,7 +470,7 @@ cp backend/.env.example backend/.env
 
 Set at least `DB_PASSWORD` and `NEO4J_PASSWORD` in `backend/.env` (any values;
 the containers are created with them). Add `GEMINI_API_KEY` /
-`AISSTREAM_API_KEY` if you want live ingestion.
+news keys if you want live ingestion.
 
 ```bash
 docker compose --env-file backend/.env up -d --build
@@ -499,7 +484,7 @@ docker compose --env-file backend/.env up -d --build
 | Postgres | localhost:5432 | `seed/schema.sql` + `seed/postgres_dump.sql` load on first boot |
 
 The seed data fills the dashboard immediately. To also run hourly **live
-ingestion** (calls Gemini, AIS and news APIs, so it spends their quotas):
+ingestion** (calls Gemini and news APIs, so it spends their quotas):
 
 ```bash
 docker compose --env-file backend/.env --profile worker up -d
@@ -617,9 +602,6 @@ GNEWS_API_KEY=               # 100 req/day, ~12h delay
 NEWSAPI_API_KEY=             # 100 req/day, ~24h delay, non-commercial only
 GDELT_TIMESPAN=12h
 
-# ── AISStream.io ───────────────────────────────────────────────────────────
-AISSTREAM_API_KEY=your_aisstream_key   # free at https://aisstream.io
-
 # ── API server ─────────────────────────────────────────────────────────────
 CORS_ORIGINS=http://localhost:3000     # comma-separated exact origins
 CORS_ORIGIN_REGEX=                     # e.g. Cloudflare preview URLs
@@ -628,14 +610,12 @@ TRUSTED_PROXY=cloudflare               # client-IP header for rate limits; "none
 
 # ── SDI weights (must sum to 1.0) ─────────────────────────────────────────
 SDI_W1=0.50    # geopolitical risk
-SDI_W2=0.25    # vessel density
+SDI_W2=0.25    # tanker transits
 SDI_W3=0.10    # Brent deviation
 SDI_W4=0.15    # freight stress
 
 # ── Worker ─────────────────────────────────────────────────────────────────
 CRON_INTERVAL_MINUTES=60
-AIS_INTERVAL_MINUTES=60
-AIS_SNAPSHOT_SECONDS=600     # must exceed the ~360 s AIS Type-5 period
 BACKTEST_MAX_CONCURRENT=1
 ```
 

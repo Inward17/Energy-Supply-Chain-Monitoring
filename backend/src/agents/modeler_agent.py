@@ -18,13 +18,11 @@ import logging
 import os
 import re
 from datetime import datetime, timezone
-from statistics import median
 from typing import Any
 
 from src.database.postgres_db import (
     fetch_risk_events,
-    fetch_vessels,
-    fetch_region_tanker_buckets,
+    fetch_chokepoint_transits,
 )
 from src.ingestion.market_trawler import get_brent_rolling_stats
 from src.ingestion.freight_trawler import get_freight_rolling_stats
@@ -42,31 +40,18 @@ from src.utils.constants import (
     ELEVATED_RISK_THRESHOLD,
     sdi_band,
     FIXER_BRENT_FALLBACK_USD,
+    CHOKEPOINT_TANKER_BASELINE,
     MODELER_BASELINE_RISK,
     PRODUCER_CHOKEPOINT_INFER_DISCOUNT,
     CHOKEPOINT_INDIRECT_MENTION_DISCOUNT,
     PRODUCER_NATIONS,
     PRODUCER_TO_CHOKEPOINTS,
     RISK_EVENT_HALF_LIFE_DAYS_BY_TYPE,
-    TANKER_SHIP_TYPES,
     canonical_country_name,
     canonical_chokepoint_name,
 )
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Baseline vessel counts per region (rolling 7-day reference)
-# Updated manually; in a production setup, computed nightly from DB aggregates
-# ---------------------------------------------------------------------------
-_VESSEL_BASELINES: dict[str, int] = {
-    "Strait of Hormuz":  45,
-    "Bab-el-Mandeb":     30,
-    "Suez Canal":        28,
-    "Strait of Malacca": 60,
-    "Turkish Straits":   18,
-    "Cape of Good Hope": 12,
-}
 
 # Chokepoint daily oil flow (million barrels/day) for price impact calculation
 _CHOKEPOINT_FLOWS: dict[str, float] = {
@@ -81,35 +66,15 @@ _CHOKEPOINT_FLOWS: dict[str, float] = {
 }
 
 _MARKET_MAX_AGE_DAYS = int(os.getenv("MARKET_MAX_AGE_DAYS", "5"))
-_AIS_MIN_TYPE_COVERAGE = float(os.getenv("AIS_MIN_TYPE_COVERAGE", "0.70"))
-_AIS_MIN_TANKERS = int(os.getenv("AIS_MIN_TANKERS", "10"))
-_AIS_MIN_REGIONS = int(os.getenv("AIS_MIN_REGIONS", "3"))
+#: Tanker transits: average the newest 7 published days, need at least 4 of
+#: them, and ignore a chokepoint whose newest day is older than 10 days
+#: (PortWatch normally lags about 3).
+_TRANSIT_WINDOW_DAYS = 7
+_TRANSIT_MIN_DAYS = 4
+_TRANSIT_MAX_AGE_DAYS = 10
+_TRANSIT_MIN_CHOKEPOINTS = 3
 _MAX_RISK_SCORE = 0.95
 
-# ---------------------------------------------------------------------------
-# Self-calibrated vessel-density baselines
-# ---------------------------------------------------------------------------
-# The legacy path compared a partially-typed live snapshot against the
-# hand-maintained `_VESSEL_BASELINES` above. Because AIS types only a fraction
-# of vessels — and that fraction is not stable over time — the two sides were
-# measured differently and the 70% coverage gate had to disable the signal
-# outright. These settings drive the replacement: baselines are the median of a
-# region's own recent coverage-corrected readings, so the bias cancels and only
-# a noise floor is needed rather than a high coverage bar.
-_AIS_BASELINE_DAYS = int(os.getenv("AIS_BASELINE_DAYS", "7"))
-#: Ignore buckets thinner than this — too few sightings to estimate from.
-_AIS_MIN_BUCKET_SAMPLE = int(os.getenv("AIS_MIN_BUCKET_SAMPLE", "15"))
-#: The share's precision depends on how many vessels were *classified*, not how
-#: many were seen: a bucket with 3 typed vessels yields shares of 0.00 or 1.00
-#: and would poison the baseline median. Gate on the classified count.
-_AIS_MIN_TYPED_SAMPLE = int(os.getenv("AIS_MIN_TYPED_SAMPLE", "12"))
-#: Below this coverage, the 1/coverage correction amplifies noise faster than
-#: it removes bias, so the bucket is discarded rather than trusted.
-_AIS_COVERAGE_FLOOR = float(os.getenv("AIS_COVERAGE_FLOOR", "0.15"))
-#: Minimum prior buckets before a region's median is treated as a baseline.
-_AIS_MIN_BASELINE_BUCKETS = int(os.getenv("AIS_MIN_BASELINE_BUCKETS", "6"))
-#: A live reading older than this is stale, not current traffic.
-_AIS_MAX_BUCKET_AGE_SECONDS = int(os.getenv("AIS_MAX_BUCKET_AGE_SECONDS", "10800"))
 
 
 def _as_utc_datetime(value: Any) -> datetime | None:
@@ -246,137 +211,45 @@ def _producer_transit_map() -> dict[str, set[str]]:
     return result
 
 
-def _bucket_tanker_share(bucket: dict[str, Any]) -> float | None:
-    """Tanker share of classified traffic for one time bucket, or None if thin.
+def _transit_density(now: datetime) -> tuple[float, str, dict[str, Any]]:
+    """Drop in tanker transits against each chokepoint's 2025 average.
 
-    Deliberately a *share* (tankers / typed) rather than a corrected count.
-    A raw count depends on both AIS type coverage and how long the collector
-    ran, and neither is stable — coverage moves with reception, and the
-    snapshot window is a tunable. A share cancels both: it is coverage-invariant
-    (the corrected count `tankers/coverage` divided by `total` reduces exactly
-    to `tankers/typed`) and window-invariant, because a longer window scales
-    numerator and denominator alike.
-
-    Measured on live data, share was the more stable baseline in every region
-    (e.g. Malacca CV 0.76 -> 0.42), which is what governs how small a real drop
-    the signal can resolve.
-
-    Trade-off: a uniform collapse of *all* traffic leaves the share unchanged.
-    This detects the realistic case — tankers rerouting while other shipping
-    continues — not a total port shutdown.
+    Returns (delta_d, status, per-chokepoint detail). Status is "available"
+    with at least three current chokepoints, "partial" with one or two, and
+    "unavailable" with none; only "available" contributes to the SDI.
     """
-    total = int(bucket.get("total") or 0)
-    typed = int(bucket.get("typed") or 0)
-    tankers = int(bucket.get("tankers") or 0)
-    if total < _AIS_MIN_BUCKET_SAMPLE or typed < _AIS_MIN_TYPED_SAMPLE:
-        return None
-    if typed / total < _AIS_COVERAGE_FLOOR:
-        # Classified too small a fraction of what passed through to represent it.
-        return None
-    return tankers / typed
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for row in fetch_chokepoint_transits():
+        by_name.setdefault(str(row["chokepoint"]), []).append(row)
 
-
-def _self_calibrated_density(now: datetime) -> tuple[float, str, dict[str, Any]]:
-    """Vessel-density divergence against rolling, self-calibrated baselines.
-
-    Replaces the hand-maintained `_VESSEL_BASELINES` table. The baseline for a
-    region is the median of its own recent coverage-corrected readings, so the
-    live value and the baseline are produced by exactly the same measurement
-    path and any residual sampling bias cancels between them.
-
-    Returns (delta_d, status, diagnostics).
-    """
-    buckets = fetch_region_tanker_buckets(days=_AIS_BASELINE_DAYS)
-    if not buckets:
-        return 0.0, "unavailable", {"reason": "no telemetry buckets"}
-
-    by_region: dict[str, list[dict[str, Any]]] = {}
-    for row in buckets:
-        by_region.setdefault(str(row.get("region")), []).append(row)
-
-    regions: list[str] = []
-    deltas: list[float] = []
-    flows: list[float] = []
     detail: dict[str, Any] = {}
-
-    for region, rows in by_region.items():
-        rows.sort(key=lambda r: _as_utc_datetime(r.get("bucket")) or now)
-        usable = [(r, _bucket_tanker_share(r)) for r in rows]
-        usable = [(r, share) for r, share in usable if share is not None]
-        if len(usable) < _AIS_MIN_BASELINE_BUCKETS + 1:
+    for name, rows in by_name.items():
+        baseline = CHOKEPOINT_TANKER_BASELINE.get(name)
+        rows = sorted(rows, key=lambda r: r["day"], reverse=True)[:_TRANSIT_WINDOW_DAYS]
+        if (
+            not baseline
+            or len(rows) < _TRANSIT_MIN_DAYS
+            or (now.date() - rows[0]["day"]).days > _TRANSIT_MAX_AGE_DAYS
+        ):
             continue
-
-        latest_row, latest_share = usable[-1]
-        latest_at = _as_utc_datetime(latest_row.get("bucket"))
-        if not latest_at or (now - latest_at).total_seconds() > _AIS_MAX_BUCKET_AGE_SECONDS:
-            continue
-
-        history = [share for _, share in usable[:-1]]
-        baseline = median(history)
-        if baseline <= 0:
-            continue
-
-        delta = normalise_vessel_density_delta(latest_share, baseline)
-        regions.append(region)
-        deltas.append(delta)
-        flows.append(_CHOKEPOINT_FLOWS.get(region, 1.0))
-        detail[region] = {
-            "live_share": round(latest_share, 3),
-            "baseline_share": round(baseline, 3),
-            "delta": round(delta, 3),
-            "history_buckets": len(history),
+        current = sum(r["tankers"] for r in rows) / len(rows)
+        detail[name] = {
+            "tankers_per_day": round(current, 1),
+            "baseline_per_day": baseline,
+            "delta": round(normalise_vessel_density_delta(current, baseline), 3),
+            "latest_day": rows[0]["day"].isoformat(),
         }
 
-    if len(regions) < _AIS_MIN_REGIONS:
-        return 0.0, "partial", {
-            "reason": f"only {len(regions)} region(s) with a usable baseline",
-            "regions": detail,
-        }
-
+    if not detail:
+        return 0.0, "unavailable", {}
+    if len(detail) < _TRANSIT_MIN_CHOKEPOINTS:
+        return 0.0, "partial", detail
     # Flow-weighted so a drop at Hormuz outweighs one at a minor passage.
-    delta_d = flow_weighted_risk(flows, deltas)
-    return delta_d, "available", {"regions": detail}
-
-
-def _ais_tanker_snapshot(
-    vessels: list[dict[str, Any]],
-    now: datetime,
-) -> tuple[list[dict[str, Any]], dict[str, int], float, bool]:
-    """Filter to fresh positions and judge whether the snapshot is dense enough.
-
-    Returns (fresh_vessels, region_counts_tanker, type_coverage,
-    coverage_sufficient). The same gate protects both the global SDI and the
-    per-chokepoint matrix, so a sparse 120-second snapshot is never compared
-    against full-density baselines on either path.
-    """
-    fresh_vessels = []
-    for vessel in vessels:
-        recorded_at = _as_utc_datetime(vessel.get("recorded_at"))
-        if recorded_at and (now - recorded_at).total_seconds() > 86400:
-            continue
-        fresh_vessels.append(vessel)
-
-    region_counts_tanker: dict[str, int] = {}
-    for vessel in fresh_vessels:
-        region = vessel.get("region", "Unknown")
-        if vessel.get("ship_type") in TANKER_SHIP_TYPES:
-            region_counts_tanker[region] = region_counts_tanker.get(region, 0) + 1
-
-    typed_vessel_count = sum(
-        vessel.get("ship_type") is not None for vessel in fresh_vessels
+    delta_d = flow_weighted_risk(
+        [_CHOKEPOINT_FLOWS.get(name, 1.0) for name in detail],
+        [d["delta"] for d in detail.values()],
     )
-    type_coverage = (
-        typed_vessel_count / len(fresh_vessels) if fresh_vessels else 0.0
-    )
-    eligible_regions = [
-        region for region in region_counts_tanker if region in _VESSEL_BASELINES
-    ]
-    coverage_sufficient = (
-        type_coverage >= _AIS_MIN_TYPE_COVERAGE
-        and sum(region_counts_tanker.values()) >= _AIS_MIN_TANKERS
-        and len(eligible_regions) >= _AIS_MIN_REGIONS
-    )
-    return fresh_vessels, region_counts_tanker, type_coverage, coverage_sufficient
+    return delta_d, "available", detail
 
 
 def _active_chokepoint_risks(
@@ -472,49 +345,10 @@ def compute_current_sdi() -> dict[str, Any]:
         (max_event.get("affected_chokepoints", []) or []) if max_event else []
     )
 
-    # Compare only observed tanker regions. An empty or untyped snapshot is
-    # unavailable data, not proof that every chokepoint is empty.
-    vessels = fetch_vessels()
-    fresh_vessels, region_counts_tanker, type_coverage, coverage_sufficient = (
-        _ais_tanker_snapshot(vessels, now)
+    delta_d, ais_status, transit_detail = _transit_density(now)
+    vessel_source_at = max(
+        (_as_utc_datetime(d["latest_day"]) for d in transit_detail.values()), default=None
     )
-
-    # Preferred path: each region measured against its own rolling median, so
-    # partial AIS type coverage biases both sides equally and cancels.
-    delta_d, ais_status, density_detail = _self_calibrated_density(now)
-
-    if ais_status != "available":
-        # Fallback to the legacy hand-set baselines, which demand high coverage
-        # precisely because the two sides are measured differently.
-        eligible_vessel_risks = [
-            (region, normalise_vessel_density_delta(current, _VESSEL_BASELINES[region]))
-            for region, current in region_counts_tanker.items()
-            if region in _VESSEL_BASELINES
-        ]
-        if not fresh_vessels:
-            delta_d = 0.0
-            ais_status = "unavailable"
-        elif coverage_sufficient:
-            delta_d = flow_weighted_risk(
-                [_CHOKEPOINT_FLOWS.get(region, 1.0) for region, _ in eligible_vessel_risks],
-                [risk for _, risk in eligible_vessel_risks],
-            )
-            ais_status = "available"
-        else:
-            delta_d = 0.0
-            ais_status = "partial"
-        density_detail = {**density_detail, "source": "static-baseline fallback"}
-    else:
-        density_detail = {**density_detail, "source": "self-calibrated"}
-    vessel_times = [
-        timestamp
-        for timestamp in (
-            _as_utc_datetime(vessel.get("recorded_at"))
-            for vessel in fresh_vessels
-        )
-        if timestamp
-    ]
-    vessel_source_at = max(vessel_times, default=None)
 
     # Market statistics are cache-backed. A missing feed contributes zero and
     # is exposed as unavailable rather than silently receiving a neutral score.
@@ -588,13 +422,11 @@ def compute_current_sdi() -> dict[str, Any]:
         "price_impact_usd": price_impact,
         "top_region": top_region,
         "top_chokepoints": top_chokepoints,
-        "vessel_count": len(fresh_vessels),
-        "tanker_count": sum(region_counts_tanker.values()),
-        "ais_type_coverage": round(type_coverage, 3),
-        "vessel_density_detail": density_detail,
+        # Tankers per day through all monitored chokepoints (7-day average).
+        "vessel_count": round(sum(d["tankers_per_day"] for d in transit_detail.values())),
+        "vessel_density_detail": transit_detail,
         "active_alerts": sum(risk > ELEVATED_RISK_THRESHOLD for risk, _ in ranked_events),
-        "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "")),
-        "ais_configured": bool(os.getenv("AISSTREAM_API_KEY", "")),
+        "gemini_configured": bool(os.getenv("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEYS")),
         "ais_status": ais_status,
         "market_status": market_status,
         "event_source_at": _iso(event_source_at),
@@ -622,15 +454,8 @@ def compute_chokepoint_risk_matrix() -> list[dict[str, Any]]:
         vessels_current, vessels_baseline, price_impact_usd.
     """
     events = fetch_risk_events(limit=20)
-    vessels = fetch_vessels()
     now = datetime.now(timezone.utc)
-
-    # Same freshness filter and density gate as the global SDI: a sparse
-    # 120-second snapshot must not be read as route avoidance here either.
-    _, region_counts_tanker, _, coverage_sufficient = _ais_tanker_snapshot(
-        vessels,
-        now,
-    )
+    _, transit_status, transits = _transit_density(now)
 
     chokepoint_risk, chokepoint_inference_source = _active_chokepoint_risks(
         events,
@@ -640,13 +465,9 @@ def compute_chokepoint_risk_matrix() -> list[dict[str, Any]]:
     matrix = []
     for cp_name, flow_mb in _CHOKEPOINT_FLOWS.items():
         risk = chokepoint_risk.get(cp_name, MODELER_BASELINE_RISK)
-        baseline = _VESSEL_BASELINES.get(cp_name, 10)
-        current  = region_counts_tanker.get(cp_name, baseline)
-        delta_d  = (
-            normalise_vessel_density_delta(current, baseline)
-            if coverage_sufficient
-            else 0.0
-        )
+        transit = transits.get(cp_name)
+        signal_used = transit is not None and transit_status == "available"
+        delta_d = transit["delta"] if signal_used else 0.0
         sdi_contrib = supply_disruption_index(
             p_risk=risk,
             delta_d_vessel=delta_d,
@@ -659,9 +480,10 @@ def compute_chokepoint_risk_matrix() -> list[dict[str, Any]]:
             "risk_score":       round(risk, 3),
             "inference_source": chokepoint_inference_source.get(cp_name),
             "sdi_contribution": sdi_contrib,
-            "vessels_current":  current,
-            "vessels_baseline": baseline,
-            "ais_signal_used":  coverage_sufficient,
+            # Tankers per day, or None when PortWatch has no current data.
+            "vessels_current":  transit["tankers_per_day"] if transit else None,
+            "vessels_baseline": transit["baseline_per_day"] if transit else None,
+            "transit_signal_used": signal_used,
             "price_impact_usd": estimate_price_impact(risk, flow_mb),
         })
 

@@ -56,7 +56,6 @@ from src.database.postgres_db import (
     try_consume_daily_quota,
     init_schema,
     fetch_unprocessed_news,
-    fetch_vessels,
     fetch_latest_prices,
     fetch_risk_events,
     fetch_risk_event,
@@ -382,16 +381,14 @@ def get_live_metrics() -> dict[str, Any]:
             "vessel_count":     sdi_data["vessel_count"],
             "active_alerts":    sdi_data["active_alerts"],
             "gemini_configured": sdi_data.get("gemini_configured", True),
-            "ais_configured":    sdi_data.get("ais_configured", True),
             "w1":               sdi_data.get("w1", 0.50),
             "w2":               sdi_data.get("w2", 0.25),
             "w3":               sdi_data.get("w3", 0.10),
             "w4":               sdi_data.get("w4", 0.15),
             "confidence":       sdi_data.get("confidence", 0.5),
             "ais_status":       sdi_data.get("ais_status", "unavailable"),
-            "ais_type_coverage": sdi_data.get("ais_type_coverage", 0.0),
-            # Per-region live vs baseline tanker share, so the vessel term can be
-            # audited rather than taken on trust.
+            # Per-chokepoint tankers/day vs the 2025 average, so the vessel term
+            # can be audited rather than taken on trust.
             "vessel_density_detail": sdi_data.get("vessel_density_detail", {}),
             "market_status":    sdi_data.get("market_status", "unavailable"),
             "event_source_at":  sdi_data.get("event_source_at"),
@@ -736,27 +733,6 @@ def get_market_prices() -> dict[str, Any]:
         }
     except Exception as exc:
         logger.error("get_market_prices failed: %s", exc)
-        raise _server_error(exc)
-
-
-@app.get("/api/market/vessels")
-def get_vessels() -> list[dict[str, Any]]:
-    """Return vessel positions for the Threat Map."""
-    try:
-        vessels = fetch_vessels()
-        return [
-            {
-                "mmsi":        v.get("mmsi"),
-                "vessel_name": v.get("vessel_name", "Unknown"),
-                "lat":         v.get("lat"),
-                "lon":         v.get("lon"),
-                "speed":       v.get("speed"),
-                "region":      v.get("region", "Unknown"),
-            }
-            for v in vessels
-        ]
-    except Exception as exc:
-        logger.error("get_vessels failed: %s", exc)
         raise _server_error(exc)
 
 
@@ -1169,10 +1145,10 @@ def get_backtest(
             "lead_time_days": lead_time_days,
             "missing_observations": missing,
             "verdict": verdict,
-            # Historical AIS does not exist, so the vessel weight is
+            # Backtests do not load historical transits, so that weight is
             # redistributed: backtests are 3-signal, the live index 4-signal.
             "signals": 3,
-            "methodology": "3-signal composite (geopolitical, Brent, freight); the live index adds AIS vessel density.",
+            "methodology": "3-signal composite (geopolitical, Brent, freight); the live index adds tanker transits.",
             "sdi_threshold": sdi_threshold,
             "threshold_sensitivity": sensitivity,
         }

@@ -116,7 +116,7 @@ export function SprPage() {
               <span className="text-[28px] font-bold text-head [font-stretch:108%] lg:text-[34px]">{res.adjusted_survival_days >= 999 ? "∞" : `${res.adjusted_survival_days.toFixed(1)} d`}</span>
               <span className="text-xs text-muted">{res.adjusted_gap_days > 0 ? `${res.adjusted_gap_days.toFixed(1)} days still short` : `gap closed · bottoms at ${Math.round(minManaged)}% on day ${minAt}`}</span>
               <span className="text-xs text-warn">
-                pessimistic: {res.pessimistic_survival_days >= 999 ? "∞" : `${res.pessimistic_survival_days.toFixed(1)} d`}
+                pessimistic: {res.pessimistic_survival_days == null ? "—" : res.pessimistic_survival_days >= 999 ? "∞" : `${res.pessimistic_survival_days.toFixed(1)} d`}
                 {res.pessimistic_gap_days > 0 ? ` · ${res.pessimistic_gap_days.toFixed(1)} d short` : ""}
               </span>
             </div>
@@ -130,7 +130,7 @@ export function SprPage() {
           <Panel className="flex flex-col gap-1.5 p-4">
             <Eyebrow>How these numbers are built</Eyebrow>
             <ul className="list-disc space-y-1 pl-4 text-xs leading-relaxed text-muted">
-              {res.assumptions.map((a) => <li key={a}>{a}</li>)}
+              {(res.assumptions ?? []).map((a) => <li key={a}>{a}</li>)}
             </ul>
           </Panel>
 

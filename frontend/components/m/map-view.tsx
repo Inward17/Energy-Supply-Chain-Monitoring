@@ -3,7 +3,7 @@
 import { Fragment } from "react"
 import { Circle, CircleMarker, MapContainer, TileLayer, Tooltip } from "react-leaflet"
 import type { LatLngBoundsExpression } from "leaflet"
-import type { ChokepointRisk, VesselPosition } from "@/lib/api"
+import type { ChokepointRisk } from "@/lib/api"
 import { CHOKEPOINT_COORDS, basemap } from "./geo"
 import { riskColor } from "./ui"
 import { cssColor, useTheme } from "./theme"
@@ -13,16 +13,12 @@ const BOUNDS: LatLngBoundsExpression = [[-75, -180], [85, 180]]
 /** Default-exported for next/dynamic (Leaflet touches window at import). */
 export default function MapView({
   chokepoints,
-  vessels,
   showHalos,
-  showVessels,
   selected,
   onSelect,
 }: {
   chokepoints: ChokepointRisk[]
-  vessels: VesselPosition[]
   showHalos: boolean
-  showVessels: boolean
   selected: string | null
   onSelect: (name: string) => void
 }) {
@@ -69,12 +65,6 @@ export default function MapView({
           </Fragment>
         )
       })}
-      {showVessels &&
-        vessels.map((v, i) => (
-          <CircleMarker key={`${v.mmsi ?? i}`} center={[v.lat, v.lon]} radius={3} pathOptions={{ color: C("var(--x-5aaeff)"), fillColor: C("var(--x-5aaeff)"), fillOpacity: 0.85, weight: 0 }}>
-            <Tooltip>{v.vessel_name || "Tanker"} · {v.speed?.toFixed?.(1) ?? "—"} kn</Tooltip>
-          </CircleMarker>
-        ))}
     </MapContainer>
   )
 }

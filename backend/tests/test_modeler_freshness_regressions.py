@@ -93,10 +93,10 @@ def _cached_market_rows() -> list[dict]:
     return rows
 
 
-def _compute_sdi(*, events: list[dict], vessels: list[dict]):
+def _compute_sdi(*, events: list[dict], transits: list[dict]):
     with (
         patch.object(modeler_agent, "fetch_risk_events", return_value=events),
-        patch.object(modeler_agent, "fetch_vessels", return_value=vessels),
+        patch.object(modeler_agent, "fetch_chokepoint_transits", return_value=transits),
         patch.object(
             modeler_agent,
             "get_brent_rolling_stats",
@@ -130,85 +130,56 @@ def _compute_sdi(*, events: list[dict], vessels: list[dict]):
     return result
 
 
+def _transits(per_day: dict[str, int], *, lag_days: int = 3, days: int = 7) -> list[dict]:
+    return [
+        {"chokepoint": name, "day": NOW.date() - timedelta(days=lag_days + d), "tankers": n, "total": n}
+        for name, n in per_day.items()
+        for d in range(days)
+    ]
+
+
 @pytest.mark.parametrize(
-    "vessels",
-    [
-        [],
-        [
-            {
-                "mmsi": 123456789,
-                "ship_type": 80,
-                "region": "Strait of Hormuz",
-                "recorded_at": (NOW - timedelta(hours=25)).isoformat(),
-            }
-        ],
-    ],
+    "transits",
+    [[], _transits({"Strait of Hormuz": 1, "Suez Canal": 1, "Strait of Malacca": 1}, lag_days=11)],
     ids=["empty", "stale"],
 )
-def test_missing_or_stale_ais_is_unavailable_not_total_disruption(vessels):
-    result = _compute_sdi(events=[], vessels=vessels)
+def test_missing_or_stale_transits_are_unavailable_not_total_disruption(transits):
+    result = _compute_sdi(events=[], transits=transits)
 
     assert result["delta_d"] == 0.0
     assert result["ais_status"] == "unavailable"
 
 
-def test_low_ship_type_coverage_is_partial_and_excluded():
-    vessels = [
-        {
-            "mmsi": index,
-            "ship_type": 80 if index < 2 else None,
-            "region": "Strait of Hormuz" if index % 2 else "Suez Canal",
-            "recorded_at": NOW.isoformat(),
-        }
-        for index in range(20)
-    ]
-
-    result = _compute_sdi(events=[], vessels=vessels)
+def test_too_few_chokepoints_is_partial_and_excluded():
+    result = _compute_sdi(events=[], transits=_transits({"Strait of Hormuz": 1, "Suez Canal": 14}))
 
     assert result["ais_status"] == "partial"
-    assert result["ais_type_coverage"] == pytest.approx(0.1)
     assert result["delta_d"] == 0.0
 
 
-def test_vessel_deviation_is_weighted_by_chokepoint_flow():
-    vessels = [
-        {
-            "mmsi": index,
-            "ship_type": 80,
-            "region": "Strait of Hormuz",
-            "recorded_at": NOW.isoformat(),
-        }
-        for index in range(1)
-    ]
-    vessels += [
-        {
-            "mmsi": 100 + index,
-            "ship_type": 80,
-            "region": "Suez Canal",
-            "recorded_at": NOW.isoformat(),
-        }
-        for index in range(28)
-    ]
-    vessels += [
-        {
-            "mmsi": 200 + index,
-            "ship_type": 80,
-            "region": "Strait of Malacca",
-            "recorded_at": NOW.isoformat(),
-        }
-        for index in range(60)
-    ]
+def test_too_few_days_is_not_used():
+    result = _compute_sdi(
+        events=[],
+        transits=_transits({"Strait of Hormuz": 1, "Suez Canal": 14, "Strait of Malacca": 80}, days=3),
+    )
+    assert result["ais_status"] == "unavailable"
 
-    result = _compute_sdi(events=[], vessels=vessels)
 
-    # Hormuz has the largest flow and is nearly empty, so the aggregate must
-    # lean above the unweighted one-in-three-region average.
+def test_long_closure_still_registers_and_is_weighted_by_flow():
+    """Hormuz near zero for months must read as a drop, not a new normal."""
+    result = _compute_sdi(
+        events=[],
+        transits=_transits({"Strait of Hormuz": 1, "Suez Canal": 15, "Strait of Malacca": 83}, days=21),
+    )
+
     assert result["ais_status"] == "available"
-    assert result["delta_d"] > 0.4
+    assert result["vessel_density_detail"]["Strait of Hormuz"]["delta"] > 0.95
+    assert result["delta_d"] > 0.4  # above the unweighted one-in-three average
+    assert result["vessel_source_at"].startswith("2026-07-11")
 
 
 def test_current_sdi_uses_cached_market_rows_only():
-    result = _compute_sdi(events=[], vessels=[])
+    result = _compute_sdi(events=[], transits=[])
 
     assert result["current_brent"] == 101.0
     assert result["current_freight"] == 51.0
@@ -232,7 +203,7 @@ def test_price_impact_aggregates_all_elevated_chokepoints():
         },
     ]
 
-    result = _compute_sdi(events=events, vessels=[])
+    result = _compute_sdi(events=events, transits=[])
 
     # (21 × .8 + 16 × .6) / (100 × .05) = $5.28/bbl.
     assert result["price_impact_usd"] == pytest.approx(5.28)
@@ -249,7 +220,7 @@ def test_geopolitical_risk_uses_source_time_and_decays_to_baseline():
         "affected_chokepoints": ["Strait of Hormuz"],
     }
 
-    result = _compute_sdi(events=[event], vessels=[])
+    result = _compute_sdi(events=[event], transits=[])
 
     expected = MODELER_BASELINE_RISK + (
         event["severity"] - MODELER_BASELINE_RISK
@@ -269,7 +240,7 @@ def test_confidence_widens_the_band_without_suppressing_early_severity():
         "affected_chokepoints": ["Strait of Hormuz"],
     }
 
-    result = _compute_sdi(events=[event], vessels=[])
+    result = _compute_sdi(events=[event], transits=[])
 
     assert result["p_risk"] == pytest.approx(0.80, abs=0.001)
     assert result["confidence_high"] - result["confidence_low"] > 20

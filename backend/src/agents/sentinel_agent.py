@@ -26,6 +26,7 @@ from collections import deque
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
 from google import genai
 from google.genai import types
 from tenacity import (
@@ -260,6 +261,22 @@ def _api_keys() -> list[str]:
     return keys
 
 
+def make_client(api_key: str) -> genai.Client:
+    """Gemini client that gives up quickly.
+
+    The SDK has no default timeout and retries 503s itself, so an overloaded
+    model held a call for 30-45 s before the fallback could run. One attempt
+    with a deadline; generate_with_fallback is the retry.
+    """
+    return genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(
+            timeout=int(float(os.getenv("GEMINI_TIMEOUT_SECONDS", "40")) * 1000),
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
+
+
 def _get_clients() -> list[genai.Client]:
     global _clients
     if _clients is None:
@@ -270,7 +287,7 @@ def _get_clients() -> list[genai.Client]:
         # Auth errors if a global/stale GOOGLE_API_KEY exists in the user's terminal.
         if "GOOGLE_API_KEY" in os.environ:
             del os.environ["GOOGLE_API_KEY"]
-        _clients = [genai.Client(api_key=key) for key in keys]
+        _clients = [make_client(key) for key in keys]
         logger.info("sentinel_agent: %d Gemini key(s) configured.", len(_clients))
     return _clients
 
@@ -470,12 +487,14 @@ def _build_prompt(headlines: list[str]) -> str:
 # ---------------------------------------------------------------------------
 
 def _is_overloaded(exc: Exception) -> bool:
+    if isinstance(exc, httpx.TimeoutException):
+        return True
     message = str(exc)
-    return "503" in message or "UNAVAILABLE" in message
+    return any(s in message for s in ("503", "504", "UNAVAILABLE", "DEADLINE_EXCEEDED"))
 
 
 def generate_with_fallback(client: genai.Client, prompt: str, *, temperature: float) -> Any:
-    """Call the primary model; on 503 (overloaded) try the lighter model once.
+    """Call the primary model; on 503 or a timeout try the lighter model once.
 
     Production logs showed the primary answering 503 on every retry for whole
     cycles, which left headlines unscored for weeks.
@@ -489,7 +508,7 @@ def generate_with_fallback(client: genai.Client, prompt: str, *, temperature: fl
         if not _is_overloaded(exc) or GEMINI_FALLBACK_MODEL == SENTINEL_GEMINI_MODEL:
             raise
         logger.warning(
-            "sentinel_agent: %s overloaded (503); retrying on %s.",
+            "sentinel_agent: %s overloaded or timed out; retrying on %s.",
             SENTINEL_GEMINI_MODEL, GEMINI_FALLBACK_MODEL,
         )
         return client.models.generate_content(
@@ -777,7 +796,7 @@ def process_unprocessed_batch(batch_size: int = 10) -> int:
     Returns:
         Number of risk events written to Postgres.
     """
-    if not os.getenv("GEMINI_API_KEY", ""):
+    if not _api_keys():
         logger.warning("sentinel_agent: GEMINI_API_KEY not configured — skipping. "
                        "Risk scoring disabled until key is set.")
         return 0

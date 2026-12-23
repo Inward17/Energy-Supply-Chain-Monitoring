@@ -8,14 +8,12 @@ import {
   fetchProducerMatrix,
   fetchRiskEvents,
   fetchSdiTimeline,
-  fetchVessels,
   type ChokepointRisk,
   type LiveMetrics,
   type MarketData,
   type ProducerRisk,
   type RiskEvent,
   type SdiPoint,
-  type VesselPosition,
 } from "@/lib/api"
 import { ageMs } from "./ui"
 
@@ -29,7 +27,6 @@ export interface Snapshot {
   producers: ProducerRisk[]
   timeline: SdiPoint[]
   market: MarketData | null
-  vessels: VesselPosition[]
 }
 
 export interface Filters {
@@ -59,7 +56,7 @@ interface Ctx extends Snapshot {
 
 const DataCtx = createContext<Ctx | null>(null)
 
-const EMPTY: Snapshot = { live: null, events: [], chokepoints: [], producers: [], timeline: [], market: null, vessels: [] }
+const EMPTY: Snapshot = { live: null, events: [], chokepoints: [], producers: [], timeline: [], market: null }
 const POLL_MS = 30_000
 
 export const REGIONS = ["All regions", "Persian Gulf", "Middle East", "Red Sea", "Eastern Europe", "West Africa", "Southeast Asia", "North America"]
@@ -78,14 +75,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (inflight.current) return inflight.current
     const p = (async () => {
       // Each source is independent: one failing endpoint must not blank the rest.
-      const [live, events, chokepoints, producers, timeline, market, vessels] = await Promise.allSettled([
+      const [live, events, chokepoints, producers, timeline, market] = await Promise.allSettled([
         fetchLiveMetrics(),
         fetchRiskEvents(50),
         fetchChokepointMatrix(),
         fetchProducerMatrix(),
         fetchSdiTimeline(),
         fetchMarketPrices(),
-        fetchVessels(),
       ])
       const val = <T,>(r: PromiseSettledResult<T>, prev: T) => (r.status === "fulfilled" ? r.value : prev)
       setSnap((prev) => ({
@@ -95,15 +91,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
         producers: val(producers, prev.producers),
         timeline: val(timeline, prev.timeline),
         market: val(market, prev.market),
-        vessels: val(vessels, prev.vessels),
       }))
       const rej = (r: PromiseSettledResult<unknown>) => r.status === "rejected"
       setFeedFailed({
         live: rej(live), events: rej(events), chokepoints: rej(chokepoints), producers: rej(producers),
-        timeline: rej(timeline), market: rej(market), vessels: rej(vessels),
+        timeline: rej(timeline), market: rej(market),
       })
       const now = new Date().toISOString()
-      const settled = { live, events, chokepoints, producers, timeline, market, vessels }
+      const settled = { live, events, chokepoints, producers, timeline, market }
       setFeedOkAt((prev) => {
         const next = { ...prev }
         for (const [k, r] of Object.entries(settled)) if (r.status === "fulfilled") next[k as FeedKey] = now
@@ -199,15 +194,13 @@ export function feedHealth(live: LiveMetrics | null): Feed[] {
   const ais = live.ais_status ?? "unavailable"
   feeds.push({
     key: "ais",
-    name: "AIS vessel feed",
+    name: "Tanker transits · IMF PortWatch",
     state: ais === "available" ? "ok" : ais === "partial" ? "stale" : "down",
     detail:
       ais === "available"
-        ? `Positions ${live.vessel_source_at ? `as of ${new Date(live.vessel_source_at).toISOString().slice(11, 16)} UTC` : "current"}`
-        : live.vessel_source_at
-          ? `Last position ${new Date(live.vessel_source_at).toUTCString().slice(5, 22)} UTC`
-          : "No vessel positions in the current window.",
-    feeds: `vessel density · ${Math.round((live.w2 ?? 0.25) * 100)}%`,
+        ? `Daily counts to ${new Date(live.vessel_source_at ?? 0).toUTCString().slice(5, 16)} (published about 3 days behind)`
+        : "No current transit counts.",
+    feeds: `tanker transits · ${Math.round((live.w2 ?? 0.25) * 100)}%`,
     at: live.vessel_source_at,
   })
 
@@ -268,13 +261,13 @@ export function healthSummary(live: LiveMetrics | null, failed: boolean) {
 
 export const FEED_COLOR: Record<FeedState, string> = { ok: "var(--x-3fcf8e)", stale: "var(--x-f2c14e)", down: "var(--x-ff5a5f)" }
 
-/** SDI components in points, with the vessel term marked missing when AIS is down. */
+/** SDI components in points, with the vessel term marked missing without transit data. */
 export function components(live: LiveMetrics) {
   const w1 = live.w1 ?? 0.5, w2 = live.w2 ?? 0.25, w3 = live.w3 ?? 0.1, w4 = live.w4 ?? 0.15
   const aisDown = (live.ais_status ?? "unavailable") === "unavailable"
   return [
     { key: "geo", label: "Geopolitical", short: "Geo", pts: live.p_risk * w1 * 100, max: w1 * 100, frac: live.p_risk, missing: false },
-    { key: "vessel", label: "Vessel density", short: "Vessel", pts: live.delta_d * w2 * 100, max: w2 * 100, frac: live.delta_d, missing: aisDown },
+    { key: "vessel", label: "Tanker transits", short: "Transits", pts: live.delta_d * w2 * 100, max: w2 * 100, frac: live.delta_d, missing: aisDown },
     { key: "brent", label: "Brent deviation", short: "Brent", pts: live.delta_p * w3 * 100, max: w3 * 100, frac: live.delta_p, missing: false },
     { key: "freight", label: "Freight stress", short: "Freight", pts: live.delta_f * w4 * 100, max: w4 * 100, frac: live.delta_f, missing: false },
   ]

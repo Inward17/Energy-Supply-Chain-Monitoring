@@ -26,7 +26,7 @@ freight are lagging, derived signals.
 | Term | Meaning | Source |
 |---|---|---|
 | `P_risk` | Worst decayed event risk (see §2) | Sentinel events in `risk_events` |
-| `ΔD_vessel` | Drop in tanker share vs a self-calibrated regional baseline, 0–1 | AIS `vessel_telemetry` |
+| `ΔD_vessel` | Drop in tanker transits vs the 2025 average, flow-weighted, 0–1 | PortWatch `chokepoint_transits` |
 | `ΔP_price` | Brent z-score vs 30-day mean, clipped at ±`MARKET_Z_CLIP_SIGMAS` (4.5), mapped to 0–1 | `market_prices` (BZ=F) |
 | `ΔP_freight` | Same for BOAT, the Breakwave dry-bulk shipping ETF used as a freight proxy | `market_prices` (BOAT) |
 
@@ -43,7 +43,7 @@ band   = [max(0, SDI − margin), min(100, SDI + margin)]
 
 `confidence` is the driving event's model confidence (0.5 if missing).
 
-**Missing data is not disruption.** When AIS fails its quality gates (§3) the
+**Missing data is not disruption.** When transit data fails its quality gates (§3) the
 vessel term is reported as unavailable (`ais_status`) and shown as "no data",
 never as 0. Live SDI does not redistribute its weight, so a missing vessel term
 caps the index; backtests do redistribute it (3-signal composite, §7).
@@ -81,23 +81,23 @@ row and counts at full severity.
 
 ---
 
-## 3. Vessel density
+## 3. Tanker transits (the vessel term)
 
-`src/agents/modeler_agent.py`, `src/ingestion/ais_streamer.py`
+`src/agents/modeler_agent.py` (`_transit_density`), `src/ingestion/portwatch_trawler.py`
 
-- **Measure:** tanker share (`tankers / typed vessels`) per region per hourly
-  bucket. A share is invariant to AIS type coverage and to the snapshot window;
-  a raw count moves with both.
-- **Baseline:** the median of the same region's own recent buckets, from the
-  same query, so partial coverage biases both sides equally.
-- **Quality gates** before the term is used: ≥ 12 typed vessels, ≥ 15 % type
-  coverage, ≥ 6 baseline buckets, data ≤ 3 h old, ≥ 3 regions.
-- **Collection:** a 600 s (`AIS_SNAPSHOT_SECONDS`) WebSocket window per run,
-  longer than the ~360 s Type-5 broadcast period that carries ship type. A
-  handshake rejected with HTTP 429 retries after 30 / 90 / 180 s.
-- **Trade-off:** a uniform collapse of *all* traffic leaves the share
-  unchanged. This detects tankers rerouting while other shipping continues, not
-  a total port shutdown.
+- **Source:** IMF PortWatch daily tanker transits for all eight chokepoints.
+  Free, no key, published about 3 days behind. It replaced AISStream, whose
+  feed closed on 31 December 2026.
+- **Measure:** average of the newest 7 published days against the
+  chokepoint's **2025 average** (`CHOKEPOINT_TANKER_BASELINE`):
+  `delta = max(0, 1 - current / baseline)`, then weighted by oil flow.
+- **Why a fixed year:** Hormuz fell from about 48 tankers a day to about 1 in
+  March 2026. A rolling baseline would have learned that as normal.
+- **Quality gates:** at least 4 of the 7 days, newest day at most 10 days old,
+  and at least 3 chokepoints. Otherwise `ais_status` (name kept for API
+  compatibility) is `partial` or `unavailable` and the term is not counted.
+- **Limits:** no individual ship positions, and a change shows up days later.
+  News scoring is the fast signal. Traffic above the baseline counts as zero.
 
 ---
 
@@ -109,7 +109,8 @@ row and counts at full severity.
   (`process_unprocessed_batch(batch_size=10)`), balanced across categories.
 - Headlines are truncated, stripped of delimiter-like text and marked as
   untrusted data in the prompt.
-- Model: `GEMINI_MODEL` (default `gemini-flash-latest`). On a 503 the call is
+- Model: `GEMINI_MODEL` (default `gemini-flash-latest`), 40 s limit
+  (`GEMINI_TIMEOUT_SECONDS`). On a 503 or a timeout the call is
   retried once on `GEMINI_FALLBACK_MODEL` (default `gemini-flash-lite-latest`).
   On a 429 the next key in `GEMINI_API_KEYS` is tried.
 - The reply is `{"events": [...]}`; each event is validated: types normalised to
@@ -241,8 +242,8 @@ macro model.
 `run_backtest.py`
 
 Historical runs replay archived headlines day by day and take the
-maximum-severity event per day (`pick_day_event`). Historical AIS does not
-exist, so the vessel weight is redistributed proportionally across the other
+maximum-severity event per day (`pick_day_event`). Historical transits
+are not loaded, so the vessel weight is redistributed proportionally across the other
 three signals: backtests are a 3-signal composite, the live index is 4-signal.
 Days without headlines currently score about 25 instead of carrying the last
 value forward (see `TECHNICAL_DEBT.md`).

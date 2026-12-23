@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import logging
+import math
 import urllib.parse
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -170,6 +171,15 @@ def init_schema() -> None:
             source_urls          TEXT[],
             source_fetched_at    TIMESTAMPTZ,
             created_at           TIMESTAMPTZ DEFAULT NOW()
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS chokepoint_transits (
+            chokepoint TEXT NOT NULL,
+            day        DATE NOT NULL,
+            tankers    INTEGER NOT NULL,
+            total      INTEGER NOT NULL,
+            PRIMARY KEY (chokepoint, day)
         )
         """,
         """
@@ -402,85 +412,43 @@ def mark_news_processed(ids: list[int]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# vessel_telemetry
+# chokepoint_transits (vessel_telemetry is legacy: AISStream closed 2026-12-31)
 # ---------------------------------------------------------------------------
 
-def upsert_vessel(records: list[dict[str, Any]]) -> int:
-    """Insert vessel position snapshots; skip exact duplicates (mmsi + timestamp)."""
-    if not records:
+def upsert_chokepoint_transits(rows: list[dict[str, Any]]) -> int:
+    """Store daily tanker transits per chokepoint; later revisions overwrite."""
+    if not rows:
         return 0
-    stmt = text(
-        """
-        INSERT INTO vessel_telemetry
-            (mmsi, vessel_name, ship_type, lat, lon, speed, heading, region, recorded_at)
-        VALUES
-            (:mmsi, :vessel_name, :ship_type, :lat, :lon, :speed, :heading, :region, :recorded_at)
-        ON CONFLICT (mmsi, recorded_at) DO NOTHING
-        """
-    )
-    now = datetime.now(timezone.utc)
-    # Dedupe on (mmsi, recorded_at) — a single AIS snapshot can report the same
-    # vessel twice within the same second. First occurrence wins, matching the
-    # DO NOTHING the per-row loop used to rely on.
-    params: dict[tuple[Any, Any], dict[str, Any]] = {}
-    for rec in records:
-        key = (rec.get("mmsi"), rec.get("recorded_at", now))
-        if key in params:
-            continue
-        params[key] = {
-            "mmsi":        rec.get("mmsi"),
-            "vessel_name": rec.get("vessel_name", ""),
-            "ship_type":   rec.get("ship_type"),
-            "lat":         rec.get("lat"),
-            "lon":         rec.get("lon"),
-            "speed":       rec.get("speed", 0),
-            "heading":     rec.get("heading", 0),
-            "region":      rec.get("region", "Unknown"),
-            "recorded_at": rec.get("recorded_at", now),
-        }
-    if not params:
-        return 0
-    try:
-        # The hot path: an AIS snapshot is ~600 rows. As one statement this is
-        # a single round trip rather than ~600.
-        with get_conn() as conn:
-            result = conn.execute(stmt, list(params.values()))
-            return result.rowcount or 0
-    except Exception as exc:
-        logger.error("upsert_vessel failed: %s", exc)
-        return 0
+    with get_conn() as conn:
+        conn.execute(
+            text(
+                """
+                INSERT INTO chokepoint_transits (chokepoint, day, tankers, total)
+                VALUES (:chokepoint, :day, :tankers, :total)
+                ON CONFLICT (chokepoint, day) DO UPDATE SET
+                    tankers = EXCLUDED.tankers, total = EXCLUDED.total
+                """
+            ),
+            rows,
+        )
+    return len(rows)
 
 
-def fetch_vessels(region: str | None = None, limit: int = 500) -> list[dict[str, Any]]:
-    """Fetch the most recent vessel positions, optionally filtered by region."""
+def fetch_chokepoint_transits(days: int = 21) -> list[dict[str, Any]]:
+    """Recent daily transits, newest first."""
     try:
         with get_conn() as conn:
-            if region:
-                rows = conn.execute(
-                    text(
-                        "SELECT DISTINCT ON (mmsi) mmsi, vessel_name, ship_type, lat, lon, "
-                        "speed, heading, region, recorded_at "
-                        "FROM vessel_telemetry WHERE region = :region "
-                        "AND recorded_at >= NOW() - INTERVAL '24 hours' "
-                        "ORDER BY mmsi, recorded_at DESC LIMIT :lim"
-                    ),
-                    {"region": region, "lim": limit},
-                ).mappings().all()
-            else:
-                rows = conn.execute(
-                    text(
-                        "SELECT DISTINCT ON (mmsi) mmsi, vessel_name, ship_type, lat, lon, "
-                        "speed, heading, region, recorded_at "
-                        "FROM vessel_telemetry "
-                        "WHERE recorded_at >= NOW() - INTERVAL '24 hours' "
-                        "ORDER BY mmsi, recorded_at DESC LIMIT :lim"
-                    ),
-                    {"lim": limit},
-                ).mappings().all()
+            rows = conn.execute(
+                text(
+                    "SELECT chokepoint, day, tankers, total FROM chokepoint_transits "
+                    "WHERE day >= CURRENT_DATE - CAST(:days AS INTEGER) ORDER BY day DESC"
+                ),
+                {"days": days},
+            ).mappings().all()
             return [dict(r) for r in rows]
     except Exception as exc:
-        logger.error("fetch_vessels failed: %s", exc)
-        raise DatabaseUnavailable("fetch_vessels") from exc
+        logger.error("fetch_chokepoint_transits failed: %s", exc)
+        raise DatabaseUnavailable("fetch_chokepoint_transits") from exc
 
 
 def try_consume_daily_quota(name: str, daily_cap: int) -> bool:
@@ -553,62 +521,8 @@ def provider_calls_today(provider: str) -> int:
         return 10**6
 
 
-def fetch_region_tanker_buckets(
-    days: int = 7,
-    bucket_minutes: int = 60,
-) -> list[dict[str, Any]]:
-    """Per-region, per-time-bucket tanker counts with their AIS type coverage.
-
-    Both the live reading and the rolling baseline are derived from this one
-    query so they share an identical measurement method. That matters because
-    AIS ship-type coverage is only partial and *not* stationary — comparing a
-    live count against a differently-measured baseline would read pure sampling
-    drift as a traffic anomaly.
-
-    Returns rows of: region, bucket, total (distinct MMSI), typed (distinct
-    MMSI with a known ship_type), tankers (distinct MMSI typed as a tanker).
-    """
-    try:
-        with get_conn() as conn:
-            rows = conn.execute(
-                text(
-                    """
-                    SELECT
-                        region,
-                        to_timestamp(
-                            floor(extract(epoch FROM recorded_at) / (:bucket_seconds))
-                            * (:bucket_seconds)
-                        ) AS bucket,
-                        COUNT(DISTINCT mmsi) AS total,
-                        COUNT(DISTINCT mmsi) FILTER (WHERE ship_type IS NOT NULL) AS typed,
-                        COUNT(DISTINCT mmsi) FILTER (
-                            WHERE ship_type >= 80 AND ship_type < 90
-                        ) AS tankers
-                    FROM vessel_telemetry
-                    WHERE recorded_at >= NOW() - make_interval(days => :days)
-                      AND region IS NOT NULL
-                      AND region <> 'Unknown'
-                    GROUP BY region, bucket
-                    ORDER BY region, bucket
-                    """
-                ),
-                {"days": days, "bucket_seconds": bucket_minutes * 60},
-            ).mappings().all()
-            return [dict(r) for r in rows]
-    except Exception as exc:
-        logger.error("fetch_region_tanker_buckets failed: %s", exc)
-        return []
-
-
 def purge_old_telemetry(days: int = 14) -> int:
-    """Drop vessel rows older than the analysis window.
-
-    `vessel_telemetry` is the only table that grows without bound (~23k
-    rows/month), yet nothing reads past 7 days: the density baseline queries
-    `fetch_region_tanker_buckets(days=7)` and live positions use 24h. Keeping
-    14 days leaves margin while stopping the table growing forever — which
-    matters on a managed free tier with a storage cap.
-    """
+    """Drop legacy AIS rows. Nothing writes vessel_telemetry any more."""
     try:
         with get_conn() as conn:
             result = conn.execute(
@@ -622,43 +536,6 @@ def purge_old_telemetry(days: int = 14) -> int:
     except Exception as exc:
         logger.error("purge_old_telemetry failed: %s", exc)
         return 0
-
-
-def upsert_vessel_types(records: list[dict[str, Any]]) -> None:
-    """Insert or update ship types in the persistent registry."""
-    if not records:
-        return
-    stmt = text(
-        """
-        INSERT INTO vessel_type_registry (mmsi, ship_type, first_seen)
-        VALUES (:mmsi, :ship_type, :first_seen)
-        ON CONFLICT (mmsi) DO UPDATE SET
-            ship_type = EXCLUDED.ship_type
-        """
-    )
-    # DO UPDATE cannot resolve two rows with the same mmsi inside one
-    # statement. Last occurrence wins, as the per-row loop did.
-    params: dict[Any, dict[str, Any]] = {rec.get("mmsi"): dict(rec) for rec in records}
-    if not params:
-        return
-    try:
-        with get_conn() as conn:
-            conn.execute(stmt, list(params.values()))
-    except Exception as exc:
-        logger.error("upsert_vessel_types failed: %s", exc)
-
-
-def fetch_vessel_types() -> dict[int, int]:
-    """Fetch all known MMSI -> ship_type mappings."""
-    try:
-        with get_conn() as conn:
-            rows = conn.execute(
-                text("SELECT mmsi, ship_type FROM vessel_type_registry")
-            ).mappings().all()
-            return {r["mmsi"]: r["ship_type"] for r in rows if r["ship_type"] is not None}
-    except Exception as exc:
-        logger.error("fetch_vessel_types failed: %s", exc)
-        return {}
 
 
 # ---------------------------------------------------------------------------
@@ -688,6 +565,13 @@ def upsert_price(records: list[dict[str, Any]]) -> int:
     # what the per-row loop produced.
     params: dict[tuple[Any, Any], dict[str, Any]] = {}
     for rec in records:
+        # Yahoo sometimes returns NaN for a session it has not settled. Stored,
+        # one NaN breaks every statistic over the window, so drop the row (and
+        # never overwrite a good close with it).
+        close = rec.get("price_close")
+        if close is None or not math.isfinite(close):
+            logger.warning("Skipping %s %s: no closing price.", rec.get("ticker"), rec.get("trade_date"))
+            continue
         params[(rec.get("ticker"), rec.get("trade_date"))] = dict(rec)
     if not params:
         return 0
@@ -722,6 +606,7 @@ def fetch_latest_prices(
                     text(
                         "SELECT ticker, price_open, price_close, price_high, price_low, volume, trade_date "
                         "FROM market_prices WHERE ticker = ANY(:tickers) "
+                        "AND price_close <> 'NaN' "
                         "AND trade_date >= CURRENT_DATE - make_interval(days => :days) "
                         "ORDER BY trade_date DESC"
                     ),
@@ -732,6 +617,7 @@ def fetch_latest_prices(
                     text(
                         "SELECT ticker, price_open, price_close, price_high, price_low, volume, trade_date "
                         "FROM market_prices WHERE trade_date >= CURRENT_DATE - make_interval(days => :days) "
+                        "AND price_close <> 'NaN' "
                         "ORDER BY ticker, trade_date DESC"
                     ),
                     {"days": window_days},

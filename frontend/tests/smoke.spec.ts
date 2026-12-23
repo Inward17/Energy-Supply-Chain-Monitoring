@@ -41,6 +41,19 @@ test("every page renders without crashing", async ({ page }, info) => {
   expect(errors).toEqual([])
 })
 
+test("a degraded reply sent as a 200 shows as offline, not a crash", async ({ page }) => {
+  const errors = trackErrors(page)
+  await page.route("**/api/**", (r) =>
+    r.fulfill({
+      json: { status: "degraded", error: "Data temporarily unavailable" },
+      headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+    }),
+  )
+  await page.goto("/")
+  await expect(page.getByRole("button", { name: /backend offline/i }).first()).toBeVisible()
+  expect(errors).toEqual([])
+})
+
 test("desktop shows the sidebar, not the tab bar", async ({ page }, info) => {
   test.skip(isMobile(info.project.name))
   await page.goto("/")
