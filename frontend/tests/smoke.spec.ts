@@ -117,6 +117,10 @@ test("links from before the landing page still open their dashboard page", async
   await page.goto("/#spr")
   await expect(page).toHaveURL(/\/dashboard\/#spr$/)
   await expect(page.locator("header h1:visible")).toHaveText("SPR Optimizer")
+  // Same link opened in a tab already on the landing page: only the hash changes.
+  await page.goto("/")
+  await page.evaluate(() => { location.hash = "map" })
+  await expect(page).toHaveURL(/\/dashboard\/#map$/)
 })
 
 test("keyboard users can skip the navigation", async ({ page }) => {
