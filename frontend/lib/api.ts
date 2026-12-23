@@ -30,7 +30,12 @@ async function apiFetch<T>(path: string, options?: RequestInit, timeoutMs = DEFA
     const body = await res.text()
     throw new Error(`API ${res.status}: ${body}`)
   }
-  return res.json() as Promise<T>
+  const data = await res.json()
+  // Backends before Nov 2026 report failures as a 200 with this marker. Treat it
+  // as the error it is: rendering it as data crashed the whole page.
+  const probe = Array.isArray(data) ? data[0] : data
+  if (probe?.status === "degraded") throw new Error("API degraded")
+  return data as T
 }
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -55,14 +60,12 @@ export interface LiveMetrics {
   vessel_count: number
   active_alerts: number
   gemini_configured?: boolean
-  ais_configured?: boolean
   w1?: number
   w2?: number
   w3?: number
   w4?: number
   confidence?: number
   ais_status?: "available" | "partial" | "unavailable"
-  ais_type_coverage?: number
   market_status?: "available" | "partial" | "stale" | "unavailable"
   event_source_at?: string | null
   vessel_source_at?: string | null
@@ -107,8 +110,9 @@ export interface ChokepointRisk {
   flow_mb_day: number
   risk_score: number
   sdi_contribution: number
-  vessels_current?: number
-  vessels_baseline?: number
+  /** Tankers per day (7-day average) vs the 2025 average; null without current data. */
+  vessels_current?: number | null
+  vessels_baseline?: number | null
   price_impact_usd?: number
   inference_source?: string
   status?: string
@@ -152,15 +156,6 @@ export interface MarketData {
   brent_current: number
   brent_mean_30d: number
   brent_std_30d: number
-}
-
-export interface VesselPosition {
-  mmsi: number | null
-  vessel_name: string
-  lat: number
-  lon: number
-  speed: number
-  region: string
 }
 
 export interface ProcurementRow {
@@ -352,10 +347,6 @@ export const fetchSdiTimeline = () =>
 /** Market price data for all tracked tickers */
 export const fetchMarketPrices = () =>
   apiFetch<MarketData>("/api/market/prices")
-
-/** Live AIS vessel positions */
-export const fetchVessels = () =>
-  apiFetch<VesselPosition[]>("/api/market/vessels")
 
 /** Dropdown: list of chokepoints */
 export const fetchChokepoints = () =>

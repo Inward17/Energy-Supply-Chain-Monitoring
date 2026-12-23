@@ -96,7 +96,7 @@ def test_brief_prompt_carries_freshness_graph_route_and_assumptions():
                 "graph_status": "seed", "route_basis": "verified", "spr_assumptions": ["Reserve starts full"]}
     with (
         patch.dict("os.environ", {"GEMINI_API_KEY": "k"}),
-        patch.object(briefing_agent, "genai"),
+        patch.object(briefing_agent, "make_client"),
         patch.object(briefing_agent, "generate_with_fallback", side_effect=fake),
     ):
         briefing_agent.generate_emergency_brief("S", "Jamnagar", spr, pd.DataFrame(), evidence=evidence)

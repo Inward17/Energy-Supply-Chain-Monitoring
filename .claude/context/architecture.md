@@ -5,11 +5,10 @@ Browser ── Cloudflare Pages (frontend/, Next.js static export → out/)
    │ fetch (NEXT_PUBLIC_API_URL)
    ▼
 Render ── FastAPI backend/api.py  (+ in-process cron worker when RUN_WORKER=1)
-   ├── Neon Postgres   (news, events, prices, vessels, SDI snapshots, backtests)
+   ├── Neon Postgres   (news, events, prices, transits, SDI snapshots, backtests)
    └── Neo4j           (knowledge graph: ports, grades, chokepoints, refineries)
 External: Gemini (scoring + briefs), GDELT → NewsData → GNews → NewsAPI
-(fallback chain), yfinance (BZ=F, NG=F, USO, XLE, BOAT), AISStream websocket,
-IMF PortWatch, CARTO/Esri map tiles.
+(fallback chain), yfinance (BZ=F, NG=F, USO, XLE, BOAT), IMF PortWatch, CARTO/Esri map tiles.
 ```
 
 ## Backend (`backend/`)
@@ -17,21 +16,21 @@ IMF PortWatch, CARTO/Esri map tiles.
 | Path | Role |
 |---|---|
 | `api.py` | All REST routes, CORS, rate limits, error mapping (503 on DB down) |
-| `cron_worker.py` | Scheduled pipeline: market → freight → GDELT → Sentinel → SDI snapshot; AIS + PortWatch on own timers; file lock |
+| `cron_worker.py` | Scheduled pipeline: market → freight → GDELT → Sentinel → SDI snapshot; PortWatch 12 h timer; file lock |
 | `backtest_dispatch.py`, `run_backtest.py` | In-process threaded backtests (max 1 concurrent) |
 | `src/agents/sentinel_agent.py` | Gemini scoring of headlines → list of events; key pool rotation; headline sanitising; RPM guard |
-| `src/agents/modeler_agent.py` | SDI, chokepoint/producer matrices, score explanations, AIS self-calibrated density |
+| `src/agents/modeler_agent.py` | SDI, chokepoint/producer matrices, score explanations, tanker transits vs 2025 |
 | `src/agents/fixer_agent.py` | Reroute matrix (Neo4j + searoute), landed cost, resilience score |
 | `src/agents/spr_agent.py` | India SPR burn-down + demand levers + macro impact |
 | `src/agents/briefing_agent.py` | Gemini War Room brief |
 | `src/database/postgres_db.py` | SQLAlchemy pool, `init_schema()` (idempotent), all SQL; read helpers raise `DatabaseUnavailable` |
 | `src/database/neo4j_graph.py` | Driver w/ reconnect cooldown, `seed_graph()` (MERGE-only) |
-| `src/ingestion/*` | gdelt_collector (3-way query rotation), news_providers (fallbacks + daily quota table), market/freight trawlers, ais_streamer, portwatch |
+| `src/ingestion/*` | gdelt_collector (3-way query rotation), news_providers (fallbacks + daily quota table), market/freight trawlers, portwatch (chokepoint transits + port congestion) |
 | `src/utils/` | constants (aliases, SDI bands), metrics (weights), schemas (bounded pydantic), rate_limit |
 | `tests/` | ~180 pytest tests; conftest wraps each test in a rolled-back transaction |
 
 Endpoints: `/healthz` (no DB), `/api/metrics/live`, `/api/risk/{events,events/{id},chokepoints[/{name}],producers[/{name}],sdi-timeline}`,
-`/api/market/{prices,vessels}`, `/api/config/{chokepoints,refineries,grades}`,
+`/api/market/prices`, `/api/config/{chokepoints,refineries,grades}`,
 `POST /api/orchestrator/{reroute,spr,war-room}`, `/api/backtest/{jobs,trigger,{event}}`.
 
 ## Frontend (`frontend/`)

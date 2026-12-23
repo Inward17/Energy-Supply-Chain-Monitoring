@@ -1,11 +1,9 @@
-# Hourly data ingestion, independent of the Render web service.
+# Backup data ingestion, independent of the Render web service.
 #
-# Render's free tier sleeps after 15 idle minutes, and the in-process worker
-# sleeps with it, so production data only refreshed when someone visited.
-# This job runs the same pipeline on a schedule and writes straight to Neon:
-#   every hour       market, freight, news, Sentinel, SDI + AIS snapshot
-#   00:xx and 12:xx  also PortWatch and telemetry retention
-# Once this is green, set RUN_WORKER=0 on Render so the two don't double up.
+# Primary: the worker inside the Render API (RUN_WORKER=1), kept awake by an
+# uptime monitor on /healthz. GitHub starts scheduled jobs late or not at all
+# (this one, set to hourly, ran about every 8 hours), so it is only the safety
+# net: it exits early when an SDI snapshot under 3 hours old already exists.
 name: ingest
 
 on:
@@ -14,8 +12,8 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Extra jobs after the cycle (comma list: ais,portwatch,retention)"
-        default: "ais"
+        description: "Extra jobs after the cycle (comma list: portwatch,retention)"
+        default: "portwatch,retention"
 
 permissions:
   contents: read
@@ -28,10 +26,7 @@ jobs:
   ingest:
     if: github.repository == 'Inward17/Energy-Supply-Chain-Monitoring'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: backend
+    timeout-minutes: 20
     env:
       DB_HOST: ${{ secrets.DB_HOST }}
       DB_PORT: ${{ secrets.DB_PORT }}
@@ -41,7 +36,6 @@ jobs:
       DB_SSLMODE: require
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-flash-latest' }}
-      AISSTREAM_API_KEY: ${{ secrets.AISSTREAM_API_KEY }}
       NEWSDATA_API_KEY: ${{ secrets.NEWSDATA_API_KEY }}
       GNEWS_API_KEY: ${{ secrets.GNEWS_API_KEY }}
       NEWSAPI_API_KEY: ${{ secrets.NEWSAPI_API_KEY }}
@@ -49,40 +43,37 @@ jobs:
       NEO4J_USER: ${{ secrets.NEO4J_USER }}
       NEO4J_PASSWORD: ${{ secrets.NEO4J_PASSWORD }}
     steps:
-      - name: Skip until database secrets are set
-        id: gate
+      # Runs before checkout, so it must not use a repo working-directory.
+      - name: Check required secrets
         run: |
-          if [ -z "$DB_HOST" ]; then
-            echo "::notice::DB_HOST secret not set — skipping ingestion."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
+          missing=""
+          for v in DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD GEMINI_API_KEYS; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (see DEPLOYMENT.md section 4)"
+            exit 1
           fi
 
       - uses: actions/checkout@v7
-        if: steps.gate.outputs.run == 'true'
 
       - uses: actions/setup-python@v7
-        if: steps.gate.outputs.run == 'true'
         with:
           python-version: "3.13" # matches backend/Dockerfile
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
       - name: Install
-        if: steps.gate.outputs.run == 'true'
+        working-directory: backend
         run: pip install -r requirements.txt
 
       - name: Run pipeline
-        if: steps.gate.outputs.run == 'true'
+        working-directory: backend
         env:
           MANUAL_JOBS: ${{ inputs.jobs }}
         run: |
-          jobs="ais"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            jobs="$MANUAL_JOBS"
-          elif [ "$(date -u +%H)" = "00" ] || [ "$(date -u +%H)" = "12" ]; then
-            jobs="ais,portwatch,retention"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            python cron_worker.py --once --with "$MANUAL_JOBS"
+          else
+            python cron_worker.py --once --if-stale 180 --with portwatch,retention
           fi
-          echo "Extra jobs: ${jobs:-none}"
-          python cron_worker.py --once --with "$jobs"

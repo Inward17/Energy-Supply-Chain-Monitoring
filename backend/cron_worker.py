@@ -5,7 +5,6 @@ Background orchestration engine — the Shadow Cache heartbeat.
 
 Each pipeline step runs on its own independent schedule:
   - market / freight / GDELT / sentinel / SDI — every CRON_INTERVAL_MINUTES
-  - ais_streamer — immediately, then every AIS_INTERVAL_MINUTES
   - portwatch    — every 12 hours (slow-moving port traffic data)
   - retention    — every 24 hours (bounds vessel_telemetry growth)
 
@@ -203,13 +202,6 @@ def step_gdelt() -> None:
     logger.info("GDELT   ✓  %d new articles", n)
 
 
-def step_ais() -> None:
-    """Collect AIS vessel snapshot from strategic chokepoint regions."""
-    from src.ingestion.ais_streamer import snapshot_vessels
-    n = snapshot_vessels()
-    logger.info("AIS     ✓  %d vessel records stored", n)
-
-
 def step_sentinel() -> None:
     """Run Gemini Sentinel Agent on unprocessed news batch."""
     from src.agents.sentinel_agent import process_unprocessed_batch
@@ -237,24 +229,22 @@ def step_retention() -> None:
 
 
 def step_portwatch() -> None:
-    """Fetch daily port traffic from IMF PortWatch."""
-    from src.ingestion.portwatch_trawler import trawl_portwatch
-    trawl_portwatch()
-    logger.info("PORTWATCH✓  Congestion scores updated")
+    """Refresh PortWatch transits and port congestion, then re-score the SDI."""
+    from src.ingestion.portwatch_trawler import trawl_chokepoints, trawl_ports
 
-
-def step_ais_and_snapshot() -> None:
-    """Refresh AIS and immediately persist the SDI that uses that snapshot."""
-    step_ais()
+    logger.info("PORTWATCH✓  %d chokepoint-day rows", trawl_chokepoints())
     step_sdi_snapshot()
+    logger.info("PORTWATCH✓  %d ports refreshed", trawl_ports())
 
 
-def _run_step_safely(name: str, fn: Callable[[], None]) -> None:
-    """Keep a failed standalone scheduled job from terminating the worker."""
+def _run_step_safely(name: str, fn: Callable[[], None]) -> bool:
+    """Keep a failed standalone job from terminating the worker; False on failure."""
     try:
         fn()
+        return True
     except Exception as exc:
         logger.error("Scheduled step failed: %s - %s", name, exc, exc_info=True)
+        return False
 
 
 # A step is not killed for exceeding this — a thread cannot be safely
@@ -313,18 +303,19 @@ def _dispatch(name: str, fn: Callable[[], None]) -> None:
 # Full Cycle
 # ---------------------------------------------------------------------------
 
-def run_cycle() -> None:
-    """Execute one complete Shadow Cache refresh cycle."""
+def run_cycle() -> list[str]:
+    """Execute one complete Shadow Cache refresh cycle; return failed steps."""
     if not _acquire_lock():
-        return
+        return []
     try:
-        _run_cycle_unlocked()
+        return _run_cycle_unlocked()
     finally:
         _release_lock()
 
 
-def _run_cycle_unlocked() -> None:
+def _run_cycle_unlocked() -> list[str]:
     start = datetime.now(timezone.utc)
+    failed: list[str] = []
     logger.info("=" * 60)
     logger.info("CRON CYCLE START  %s", start.strftime("%Y-%m-%d %H:%M UTC"))
     logger.info("=" * 60)
@@ -345,10 +336,12 @@ def _run_cycle_unlocked() -> None:
             fn()
         except Exception as exc:
             logger.error("── FAILED:  %s — %s", name, exc, exc_info=True)
+            failed.append(name)
 
     elapsed = (datetime.now(timezone.utc) - start).total_seconds()
     logger.info("CRON CYCLE DONE   %.1fs elapsed", elapsed)
     logger.info("=" * 60)
+    return failed
 
 
 # ---------------------------------------------------------------------------
@@ -365,43 +358,31 @@ def build_schedule() -> None:
     constraint.
     """
     interval = int(os.getenv("CRON_INTERVAL_MINUTES", "60"))
-    ais_interval = int(os.getenv("AIS_INTERVAL_MINUTES", "60"))
 
     logger.info(
-        "Scheduling — cycle every %dm, AIS every %dm, PortWatch 12h, retention 24h.",
+        "Scheduling — cycle every %dm, PortWatch 12h, retention 24h.",
         interval,
-        ais_interval,
     )
 
     schedule.every(interval).minutes.do(_dispatch, "Cron Cycle", run_cycle)
-    schedule.every(ais_interval).minutes.do(
-        _dispatch, "AIS + SDI Refresh", step_ais_and_snapshot
-    )
 
-    # Port traffic is slow-moving — once every 12 hours is plenty
+    # PortWatch publishes daily — once every 12 hours is plenty
     schedule.every(12).hours.do(_dispatch, "PortWatch", step_portwatch)
 
-    # Storage housekeeping — cheap, and the only thing stopping vessel_telemetry
-    # growing past a managed free tier's cap.
+    # Storage housekeeping: clears the legacy AIS table.
     schedule.every(24).hours.do(_dispatch, "Retention", step_retention)
 
 
 def run_startup_steps() -> None:
     """One-off steps that must not wait for their first scheduled tick.
 
-    AIS runs hourly and PortWatch twice a day. A process that only ever starts
-    those from the schedule serves stale vessel and port data for that whole
-    interval — and on a host that restarts on every config change, or idles the
-    instance out, the interval can reset before it ever elapses. Vessel
-    telemetry went a full day without a single new row that way while every
-    other feed kept writing normally.
+    PortWatch runs twice a day, and on a host that restarts or idles out that
+    timer can reset before it ever elapses.
 
     Shared with the standalone worker so the two deployment shapes start from
     the same state.
     """
     for name, fn in (
-        ("Initial AIS Snapshot", step_ais),
-        ("Post-AIS SDI Snapshot", step_sdi_snapshot),
         ("Initial PortWatch", step_portwatch),
     ):
         logger.info("Running startup step: %s", name)
@@ -451,7 +432,6 @@ def start_background_scheduler() -> threading.Thread | None:
 # Jobs that normally run on their own timers in scheduled mode. A one-shot
 # runner (GitHub Actions cron) asks for them explicitly with --with.
 ONCE_EXTRA_JOBS: dict[str, Callable[[], None]] = {
-    "ais": step_ais_and_snapshot,
     "portwatch": step_portwatch,
     "retention": step_retention,
 }
@@ -465,6 +445,15 @@ def _parse_extra_jobs(raw: str) -> list[str]:
     return jobs
 
 
+def _newest_snapshot_age_minutes() -> float | None:
+    from src.database.postgres_db import fetch_sdi_snapshots
+
+    rows = fetch_sdi_snapshots(limit=1)
+    if not rows:
+        return None
+    return (datetime.now(timezone.utc) - rows[0]["computed_at"]).total_seconds() / 60
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Energy Resilience OS — Cron Worker")
     parser.add_argument("--once",     action="store_true", help="Run one cycle then exit")
@@ -473,6 +462,11 @@ def main() -> None:
         "--with", dest="extra_jobs", default="",
         help="With --once: comma list of extra jobs to run after the cycle "
              f"({','.join(ONCE_EXTRA_JOBS)}). Used by the scheduled GitHub Actions job.",
+    )
+    parser.add_argument(
+        "--if-stale", type=int, default=0, metavar="MINUTES",
+        help="With --once: exit early if an SDI snapshot newer than this exists "
+             "(another worker is already keeping the data fresh).",
     )
     args = parser.parse_args()
 
@@ -510,11 +504,20 @@ def _run_worker(args: argparse.Namespace) -> None:
         return
 
     if args.once:
+        extra_jobs = _parse_extra_jobs(args.extra_jobs)
+        if args.if_stale and (age := _newest_snapshot_age_minutes()) is not None and age < args.if_stale:
+            logger.info("Newest SDI snapshot is %.0f min old; nothing to do.", age)
+            return
         logger.info("Single-pass mode — running one full cycle ...")
-        run_cycle()
-        for job in _parse_extra_jobs(args.extra_jobs):
+        failed = run_cycle()
+        for job in extra_jobs:
             logger.info("Running extra job: %s", job)
-            _run_step_safely(job, ONCE_EXTRA_JOBS[job])
+            if not _run_step_safely(job, ONCE_EXTRA_JOBS[job]):
+                failed.append(job)
+        if failed:
+            # A one-shot runner has no next tick to hide behind.
+            logger.error("Failed: %s", ", ".join(failed))
+            raise SystemExit(1)
         logger.info("Done. Exiting.")
         return
 

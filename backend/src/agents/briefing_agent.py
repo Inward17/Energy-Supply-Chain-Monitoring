@@ -7,10 +7,12 @@ Takes deterministic math from the Fixer and SPR agents and uses
 Gemini 2.5 Flash to generate a formal Emergency Action Plan.
 """
 
-import os
-from google import genai
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
-from src.agents.sentinel_agent import _sanitise_headline, generate_with_fallback
+from src.agents.sentinel_agent import (
+    _api_keys,
+    _sanitise_headline,
+    generate_with_fallback,
+    make_client,
+)
 
 def _evidence_text(evidence: dict | None) -> str:
     """Data basis the brief must disclose: freshness, graph source, route
@@ -20,7 +22,7 @@ def _evidence_text(evidence: dict | None) -> str:
     lines = [
         f"    - Newest scored news event: {evidence.get('newest_event_at') or 'unknown'}",
         f"    - Market close used: {evidence.get('market_close') or 'unknown'}",
-        f"    - Vessel (AIS) data: {evidence.get('ais_status') or 'unknown'}",
+        f"    - Tanker transits (IMF PortWatch, about 3 days behind): {evidence.get('ais_status') or 'unknown'}",
         f"    - Knowledge graph: {'live Neo4j' if evidence.get('graph_status') == 'live' else 'built-in seed data (not live)'}",
         f"    - Top route: {evidence.get('route_basis') or 'unknown'} (verified = route engine confirmed it avoids the blockade)",
     ]
@@ -34,12 +36,11 @@ def generate_emergency_brief(scenario_name, target_refinery, spr_data, reroute_d
     Takes the deterministic math from the Fixer and SPR agents and uses 
     Gemini to generate a formal Executive Action Plan.
     """
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
+    keys = _api_keys()
+    if not keys:
         return "⚠️ GEMINI_API_KEY not found. Cannot generate executive brief."
 
-    # Initialize the new Gemini 2.0 SDK client
-    client = genai.Client(api_key=api_key)
+    client = make_client(keys[0])
 
     # Extract the top recommended route
     top_route = reroute_df.iloc[0] if not reroute_df.empty else None
@@ -92,16 +93,7 @@ def generate_emergency_brief(scenario_name, target_refinery, spr_data, reroute_d
     data, and that SPR figures assume a full reserve. This is decision support, not a reviewed plan.
     """
 
-    @retry(
-        retry=retry_if_exception_type(Exception),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
-        stop=stop_after_attempt(3),
-        reraise=True,
-    )
-    def _generate():
-        return generate_with_fallback(client, prompt, temperature=0.3).text
-
     try:
-        return _generate()
-    except Exception as e:
+        return generate_with_fallback(client, prompt, temperature=0.3).text
+    except Exception:
         return "⚠️ Executive brief temporarily unavailable — please retry."

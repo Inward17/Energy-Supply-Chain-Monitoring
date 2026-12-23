@@ -19,7 +19,7 @@
   Live: https://energy-supply-chain.pages.dev
 - **Render**: Docker (`backend/Dockerfile`, py3.13), `RUN_WORKER=1`,
   `CORS_ORIGINS`, `CORS_ORIGIN_REGEX=^https://([a-z0-9-]+\.)?energy-supply-chain\.pages\.dev$`,
-  `DB_*` + `DB_SSLMODE=require`, `NEO4J_*`, Gemini/news/AIS keys. Free tier
+  `DB_*` + `DB_SSLMODE=require`, `NEO4J_*`, Gemini/news keys. Free tier
   sleeps — needs an external pinger on `/healthz`. Auto-deploy "after CI passes".
   API: https://energy-supply-chain-backend.onrender.com
 - **Neon**: db `neondb`, role `neondb_owner` (project ID in GitHub var `NEON_PROJECT_ID`).
@@ -27,14 +27,14 @@
 ## GitHub (`Inward17/Energy-Supply-Chain-Monitoring`)
 - Workflows: `frontend-ci` (job `verify`), `backend-ci` (job `test`, Neon
   branch `ci/pr-<n>` per PR with Postgres-container fallback), `neon-cleanup`,
-  `codeql`, `ingest` (hourly `cron_worker.py --once --with ais[,portwatch,retention]`
-  against Neon; needs DB_*/Gemini/news/AIS/NEO4J_* secrets; Render then runs `RUN_WORKER=0`). Dependabot weekly. GitGuardian + Cloudflare apps installed.
+  `codeql`, `ingest` (backup: `cron_worker.py --once --if-stale 180 --with portwatch,retention`
+  against Neon; needs DB_*/Gemini secrets; primary is Render `RUN_WORKER=1` + uptime monitor). Dependabot weekly. GitGuardian + Cloudflare apps installed.
 - Secrets/vars: `NEON_API_KEY` (secret), `NEON_PROJECT_ID` (var).
 - Required checks to add after first runs: `verify`, `test`.
 - Full walkthrough: `docs/github-workflow.md`.
 
 ## Key env vars (`backend/.env.example` documents all)
 `GEMINI_API_KEYS` (comma pool), `GEMINI_MODEL=gemini-flash-latest`,
-`GDELT_TIMESPAN=12h`, `CRON_INTERVAL_MINUTES=60`, `AIS_INTERVAL_MINUTES=60`,
-`AIS_SNAPSHOT_SECONDS=600`, `BACKTEST_MAX_CONCURRENT=1`,
+`GDELT_TIMESPAN=12h`, `CRON_INTERVAL_MINUTES=60`,
+`GEMINI_TIMEOUT_SECONDS=40`, `BACKTEST_MAX_CONCURRENT=1`,
 `NEO4J_RETRY_COOLDOWN_SECONDS=120`.

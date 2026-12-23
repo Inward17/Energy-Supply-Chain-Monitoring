@@ -194,16 +194,16 @@ export function Overview({ go, openHealth }: { go: (p: PageKey) => void; openHea
         </div>
         {aisDown ? (
           <div className="hatch-card flex w-[156px] shrink-0 flex-col gap-1.5 rounded-[14px] border border-dashed border-[var(--x-4a2224)] p-[18px] sm:w-auto">
-            <div className="flex items-center justify-between"><Eyebrow>Vessel density</Eyebrow><span className="font-mono text-[11px] text-crit-text">offline</span></div>
+            <div className="flex items-center justify-between"><Eyebrow>Tanker transits</Eyebrow><span className="font-mono text-[11px] text-crit-text">offline</span></div>
             <span className="text-[28px] font-[300] text-faint">—</span>
-            <span className="text-xs leading-snug text-muted">AIS {aisDown.state === "down" ? "offline" : "partial"}. Not counted in the SDI.</span>
+            <span className="text-xs leading-snug text-muted">PortWatch data {aisDown.state === "down" ? "missing" : "incomplete"}. Not counted in the SDI.</span>
             <button type="button" onClick={openHealth} className="mt-auto self-start text-xs font-semibold text-accent">Check feed →</button>
           </div>
         ) : (
           <div className="panel flex w-[156px] shrink-0 flex-col gap-1.5 rounded-[14px] p-[18px] sm:w-auto">
-            <div className="flex items-center justify-between"><Eyebrow>Vessel density</Eyebrow><span className="h-1.5 w-1.5 rounded-full bg-safe" /></div>
+            <div className="flex items-center justify-between"><Eyebrow>Tanker transits</Eyebrow><span className="h-1.5 w-1.5 rounded-full bg-safe" /></div>
             <span className="text-[28px] font-[300] text-head">{fmt(live.delta_d)}</span>
-            <span className="font-mono text-[11px] text-dim">{live.vessel_count} vessels · {ago(live.vessel_source_at)}</span>
+            <span className="font-mono text-[11px] text-dim">{live.vessel_count} tankers/day · to {shortDate(live.vessel_source_at)}</span>
           </div>
         )}
       </section>

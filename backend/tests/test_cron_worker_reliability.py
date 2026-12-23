@@ -54,14 +54,13 @@ def test_sdi_snapshot_hook_persists_the_canonical_calculation(monkeypatch):
     assert persisted == [snapshot]
 
 
-def test_scheduled_startup_refreshes_ais_then_sdi(monkeypatch):
+def test_scheduled_startup_runs_cycle_then_portwatch(monkeypatch):
     calls = []
     cron_worker.schedule.clear()
 
     monkeypatch.setattr(postgres_db, "init_schema", lambda: calls.append("schema"))
     monkeypatch.setattr(neo4j_graph, "seed_graph", lambda: calls.append("graph"))
     monkeypatch.setattr(cron_worker, "run_cycle", lambda: calls.append("cycle"))
-    monkeypatch.setattr(cron_worker, "step_ais", lambda: calls.append("ais"))
     monkeypatch.setattr(
         cron_worker,
         "step_sdi_snapshot",
@@ -83,11 +82,9 @@ def test_scheduled_startup_refreshes_ais_then_sdi(monkeypatch):
     finally:
         cron_worker.schedule.clear()
 
-    assert calls[:6] == [
+    assert calls == [
         "schema",
         "graph",
         "cycle",
-        "ais",
-        "sdi",
         "portwatch",
     ]

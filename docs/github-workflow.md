@@ -29,7 +29,7 @@ Section 7 walks through a PR end to end.
                                                                     ─►  Render (after CI) → backend API
                                                                           └─ Neon: PR's database branch deleted
 
- every hour, on main:  ingest.yml ──► cron_worker.py --once --with ais ──► Neon / AuraDB
+ backup, on main:  ingest.yml ──► cron_worker.py --once --if-stale 180 ──► Neon / AuraDB
 ```
 
 The rule that makes it all work: **`main` is always deployable.** Nothing
@@ -70,7 +70,7 @@ automatic, because anything on `main` has already been verified.
 | `.github/workflows/backend-ci.yml` | On every PR touching `backend/`: Python 3.13 (matches the Dockerfile) → `pip install` → `pytest` (~180 tests). The database is a **Neon branch per PR** when Neon is configured, otherwise a throwaway Postgres container on the runner (see §4). Like frontend CI, it always reports, so it can be required. |
 | `.github/workflows/neon-cleanup.yml` | When a PR is merged or closed, deletes its Neon branch `ci/pr-<number>`. |
 | `.github/workflows/codeql.yml` | Security scan of TypeScript and Python on PRs, on `main`, and weekly. Ignores `legacy/`. |
-| `.github/workflows/ingest.yml` | Hourly data ingestion against production (Neon + AuraDB), independent of the Render instance sleeping. Skips itself until the database secrets exist. See `DEPLOYMENT.md` §4. |
+| `.github/workflows/ingest.yml` | Backup data ingestion against production; skips when Render's worker has kept the data fresh. Fails until the database secrets exist. See `DEPLOYMENT.md` §4. |
 | `.github/dependabot.yml` | Weekly grouped upgrade PRs for `frontend/` (npm) and `backend/` (pip); monthly for GitHub Actions. Ignore rules hold back upgrades known to break: TypeScript 7 and `@types/node` majors, `google-genai` 3 (its default API version 404s our model) and the `websockets` / `tenacity` versions that need it. |
 | `.github/pull_request_template.md` | What / how to verify / checklist / deployment notes. |
 | `.github/CODEOWNERS` | `@Inward17` owns everything (auto-requested as reviewer). |

@@ -18,15 +18,6 @@ narrative after, so a slow or failed call never blocks the page.
 Done when: briefs are generated in the background and the endpoint never waits
 on the provider.
 
-### P1: Neo4j AuraDB instance lost
-
-Production logs show the Aura host no longer resolves (the free instance was
-paused and deleted). The API falls back to seed data, so Reroute still works,
-but graph updates (PortWatch congestion) have nowhere to go.
-
-Done when: a new instance is created, `NEO4J_*` is updated in Render and the
-GitHub secrets, and the hourly ingestion job keeps it active.
-
 ### P2: Neon branch per PR returns HTTP 412
 
 Backend CI's "create Neon branch" step fails with 412; CI falls back to a
@@ -44,7 +35,8 @@ auth (e.g. Cloudflare Access) if the War Room needs to be restricted.
 
 ### P2: Model simplifications
 
-- SDI is capped when AIS is down (the live vessel weight is not redistributed;
+- Tanker transits lag about 3 days (PortWatch); no live ship positions.
+- SDI is capped when transit data is missing (the weight is not redistributed;
   backtests do redistribute it).
 - Backtest days without headlines score ~25 instead of carrying the last
   value forward.
@@ -67,8 +59,10 @@ Mobile layouts are checked with Playwright phone emulation only.
   runs in Frontend CI.
 - **Dashboard GET paths** call no external APIs: Brent/BOAT statistics read
   the local cache, and SDI snapshots are written by the worker.
-- **Stale production data** (Nov 2026): ingestion moved to an hourly GitHub
-  Actions job, independent of the Render instance sleeping.
+- **Stale production data** (Dec 2026): hourly worker on Render behind an uptime
+  monitor, with GitHub Actions as a backup. The first Actions version never ran:
+  its first step used a directory that did not exist before checkout.
+- **AIS vessel feed** (Dec 2026): AISStream closed; replaced by PortWatch transits.
 - **Reroute route verification** (Nov 2026): lead times use the route that
   avoids the blocked passage; rows state how the route was established.
 
@@ -78,6 +72,6 @@ Mobile layouts are checked with Playwright phone emulation only.
 batch of up to 10 headlines. Backtests and War Room briefs use Gemini
 separately and should be budgeted independently.
 
-**Backtest vessel term.** Historical AIS does not exist, so backtests
+**Backtest vessel term.** Historical transits are not loaded, so backtests
 redistribute the vessel weight (`w2`) proportionally across the other three
 signals. The historical index is a 3-signal composite; the live one is 4-signal.

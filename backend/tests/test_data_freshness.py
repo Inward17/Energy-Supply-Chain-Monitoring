@@ -64,7 +64,7 @@ def test_failed_call_leaves_batch_for_next_cycle():
 
 
 def test_parse_extra_jobs():
-    assert cron_worker._parse_extra_jobs(" ais, retention ") == ["ais", "retention"]
+    assert cron_worker._parse_extra_jobs(" portwatch, retention ") == ["portwatch", "retention"]
     assert cron_worker._parse_extra_jobs("") == []
     with pytest.raises(SystemExit):
-        cron_worker._parse_extra_jobs("ais,nope")
+        cron_worker._parse_extra_jobs("portwatch,nope")

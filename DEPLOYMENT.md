@@ -6,12 +6,12 @@ Browser
    ├── Cloudflare Pages ............ Next.js frontend (static export)
    │        │ HTTPS
    │        ▼
-   └── Render Web Service .......... FastAPI (read-only API)
+   └── Render Web Service .......... FastAPI + hourly ingestion worker
             │
             ├── Neon ................ PostgreSQL (pooled endpoint)
             └── Neo4j AuraDB Free ... knowledge graph
 
-GitHub Actions (ingest.yml, hourly) ── writes ──► Neon / AuraDB
+GitHub Actions (ingest.yml, backup) ── writes ──► Neon / AuraDB
 ```
 
 Live: <https://energy-supply-chain.pages.dev> · API:
@@ -39,8 +39,7 @@ Read this before changing intervals — the defaults are not arbitrary.
 
 **Render** gives 750 instance-hours per month. Free services sleep after 15
 minutes without inbound traffic, and an in-process worker sleeps with them.
-That is why ingestion now runs on GitHub Actions: data stays fresh whether or
-not anyone is visiting, and the API only needs to be awake to serve requests.
+So the service needs an uptime monitor (§5) for data to stay fresh.
 
 **Neon** bills compute-hours, not queries, and needs ~5 idle minutes to scale
 to zero, so *frequency* costs far more than *duration*:
@@ -51,9 +50,7 @@ to zero, so *frequency* costs far more than *duration*:
 - Backtests are dispatched in-process rather than through a polled queue.
 
 **Check your Neon compute size.** CU-hours = compute units × hours, so 100
-CU-hours buys 400 h at 0.25 CU but 100 h at 1 CU. The AIS window holds the
-database awake for ~10 minutes per run; at 1 CU consider running AIS less
-often.
+CU-hours buys 400 h at 0.25 CU but 100 h at 1 CU.
 
 **Memory.** The stack is ~190 MB resident. On a 512 MB instance that leaves
 room for request handling and one backtest, hence `BACKTEST_MAX_CONCURRENT=1`.
@@ -83,12 +80,13 @@ psql "<neon-pooled-url>" < dump.sql
 
 No import needed: `seed_graph()` seeds it from code on startup (~60 nodes).
 
-**Aura Free pauses after a few days without activity and is deleted if left
-paused.** The hourly ingestion job touches the graph, which keeps it active.
-If the logs show `Failed to DNS resolve address <id>.databases.neo4j.io`, the
-instance is gone: create a new one and update `NEO4J_URI` / `NEO4J_PASSWORD`
-in Render **and** in the GitHub secrets. Until then the API serves the graph
-from seed data, so the Reroute page keeps working.
+**Aura Free pauses after a few days without activity, and an instance left
+paused is eventually deleted.** While paused, its address stops resolving, so
+the logs show `Failed to DNS resolve address <id>.databases.neo4j.io`. Resume
+it at console.neo4j.io; the address and password stay the same. Only if it is no
+longer listed there, create a new one and update `NEO4J_*` on Render and in the
+GitHub secrets. Meanwhile the API serves the graph from seed data. The worker
+touches the graph twice a day, which keeps it active.
 
 ---
 
@@ -127,9 +125,8 @@ NEO4J_URI=neo4j+s://<id>.databases.neo4j.io
 NEO4J_USER=neo4j
 NEO4J_PASSWORD=<aura-password>
 
-# Ingestion runs on GitHub Actions (§4). Keep this 0 once that is green;
-# set 1 only if you want the API to run the scheduler itself instead.
-RUN_WORKER=0
+# The API runs the hourly ingestion worker (§4). Needs the uptime monitor (§5).
+RUN_WORKER=1
 
 # CORS — exact production origin, plus a regex for Cloudflare previews
 CORS_ORIGINS=https://energy-supply-chain.pages.dev
@@ -173,29 +170,33 @@ Neo4j knowledge graph verified.
 
 ---
 
-## 4. Ingestion (GitHub Actions)
+## 4. Ingestion
 
-`.github/workflows/ingest.yml` runs `python cron_worker.py --once --with ais`
-every hour at :17, adding `portwatch,retention` at 00:xx and 12:xx UTC. It can
-also be started by hand: Actions → **ingest** → Run workflow.
+**Primary: the worker inside the API.** Set `RUN_WORKER=1` on Render and keep
+the service awake with an uptime monitor (section 5). It refreshes prices, news
+and the SDI every hour and PortWatch every 12 hours. Without the monitor,
+Render sleeps after 15 idle minutes and the worker sleeps with it, so data only
+updates when someone visits.
 
-Add **repository secrets** (Settings → Secrets and variables → Actions) with
-the same values as Render:
+**Backup: GitHub Actions.** `.github/workflows/ingest.yml` runs the same
+pipeline but exits early when an SDI snapshot under 3 hours old exists. It is
+only a backup because GitHub starts scheduled jobs late: this one, set to
+hourly, ran about every 8 hours. Run it by hand from Actions → **ingest**.
 
-`DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD GEMINI_API_KEYS AISSTREAM_API_KEY
-NEWSDATA_API_KEY GNEWS_API_KEY NEWSAPI_API_KEY NEO4J_URI NEO4J_USER NEO4J_PASSWORD`
+It needs these **repository secrets** (Settings → Secrets and variables →
+Actions), with the same values as Render, and fails with the missing names
+until they exist:
 
-Optional repository **variable** `GEMINI_MODEL`. Until `DB_HOST` exists the
-job skips itself with a notice instead of failing.
+`DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD GEMINI_API_KEYS`
 
-Then set `RUN_WORKER=0` on Render so the pipeline does not run twice.
+Recommended: `NEWSDATA_API_KEY GNEWS_API_KEY NEWSAPI_API_KEY NEO4J_URI
+NEO4J_USER NEO4J_PASSWORD`. Optional repository **variable** `GEMINI_MODEL`.
 
-> Scheduled workflows on a public repo are paused by GitHub after 60 days
-> without repository activity. Re-enable from the Actions tab if that happens.
+> GitHub pauses scheduled workflows after 60 days without repository activity.
 
 ---
 
-## 5. Keep the API awake (optional)
+## 5. Keep the API awake (required for hourly data)
 
 Render sleeps after 15 idle minutes; the first request after that takes
 ~30–60 s. Frontend requests time out at 60 s, which covers a cold start. To
@@ -261,8 +262,6 @@ In the dashboard, open devtools → Network and confirm requests go to
 - **Backtests** run in daemon threads and do not survive a restart; anything
   mid-flight is marked failed on next boot. A second concurrent backtest
   returns 503.
-- **AIS 429s** in the ingestion logs are retried automatically; persistent
-  ones mean AISStream is throttling that IP.
 
 ---
 

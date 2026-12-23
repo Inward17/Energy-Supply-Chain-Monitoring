@@ -26,6 +26,21 @@ CHOKEPOINTS: list[str] = [
     "Panama Canal",
 ]
 
+#: Average tanker transits per day in 2025 (IMF PortWatch), the reference for
+#: the SDI vessel term. A fixed year, not a rolling window: Hormuz has carried
+#: almost no tankers since March 2026, and a rolling baseline would have
+#: learned that as normal and reported no disruption.
+CHOKEPOINT_TANKER_BASELINE: dict[str, float] = {
+    "Strait of Hormuz": 48.1,
+    "Strait of Malacca": 82.5,
+    "Suez Canal": 14.5,
+    "Bab-el-Mandeb": 11.5,
+    "Cape of Good Hope": 16.9,
+    "Turkish Straits": 23.7,
+    "Strait of Gibraltar": 46.5,
+    "Panama Canal": 12.6,
+}
+
 #: Frozenset for O(1) membership tests (used in sentinel_agent validation)
 CHOKEPOINTS_SET: frozenset[str] = frozenset(CHOKEPOINTS)
 
@@ -107,9 +122,6 @@ SENTINEL_SEVERITY_THRESHOLD: float = 0.5
 # ---------------------------------------------------------------------------
 # AIS Ship Type Filtering
 # ---------------------------------------------------------------------------
-
-#: Standard AIS ship types for tankers (hazardous category D and tankers)
-TANKER_SHIP_TYPES: frozenset[int] = frozenset(range(80, 90))
 
 # ---------------------------------------------------------------------------
 # Modeler Agent — SDI Computation

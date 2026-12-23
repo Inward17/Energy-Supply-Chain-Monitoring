@@ -18,9 +18,10 @@
 - Leaflet colours resolved from CSS vars via `cssColor()` (SVG attrs).
 - Hash routing (`#page`) — static export, no server routes.
 
-- Ingestion runs in GitHub Actions (`ingest.yml`), not on Render: the free
-  instance sleeps and AISStream 429s Render's shared IPs. AIS retries 429 with
-  30/90/180 s backoff. Gemini 503 falls back to `GEMINI_FALLBACK_MODEL` once.
+- Primary ingestion is Render's in-process worker behind an uptime monitor;
+  `ingest.yml` is a backup (GitHub ran its hourly schedule about every 8 h).
+  Gemini 503 or a 40 s timeout falls back to `GEMINI_FALLBACK_MODEL` once.
+- AISStream closed 2026-12-31; the vessel term uses IMF PortWatch transits.
 - google-genai held at 2.x: 3.0 defaults to API v1 where `gemini-flash-latest` 404s.
 
 - SPR: site capacities (MMT × 7.33) are the source of truth; total derived
@@ -54,7 +55,7 @@
 - Neon branch creation returns **HTTP 412** in CI (cause unconfirmed; CI falls
   back to a container). `continue-on-error` hides it — check the job summary.
 - No auth on the API (rate limits only). `/docs` is public.
-- SDI is capped when AIS is down (vessel weight not redistributed live).
+- SDI is capped when transit data is missing (vessel weight not redistributed live).
 - Reroute options often share one landed cost/lead time (distance fallback).
 - SPR assumes a 100% full reserve (stated in UI); import shares are static 2024 values.
 - Backtest days with no headlines score ~25 (should carry forward).

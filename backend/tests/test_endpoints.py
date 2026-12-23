@@ -11,7 +11,6 @@ ENDPOINTS = [
     ("GET", "/api/risk/chokepoints", None),
     ("GET", "/api/risk/sdi-timeline", None),
     ("GET", "/api/market/prices", None),
-    ("GET", "/api/market/vessels", None),
     ("GET", "/api/config/chokepoints", None),
     ("GET", "/api/config/refineries", None),
     ("GET", "/api/config/grades", None),

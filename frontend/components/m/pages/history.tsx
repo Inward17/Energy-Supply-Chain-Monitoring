@@ -172,7 +172,7 @@ export function HistoryPage() {
               <div className="panel flex flex-col gap-1 rounded-2xl p-[18px]"><Eyebrow>Brent &gt;1.5σ</Eyebrow><span className="text-lg font-bold text-head lg:text-[22px]">{longDate(res.market_reaction_date)}</span></div>
             </section>
             <p className="text-xs leading-relaxed text-muted">
-              {res.verdict} Method: {res.methodology ?? "3-signal composite (geopolitical, Brent, freight); the live index adds AIS vessel density."} Historical scores are not directly comparable with the live 4-signal index.
+              {res.verdict} Method: {res.methodology ?? "3-signal composite (geopolitical, Brent, freight); the live index adds tanker transits."} Historical scores are not directly comparable with the live 4-signal index.
             </p>
 
             <Panel as="figure" className="m-0 flex flex-col gap-3 p-4 lg:p-[22px]">

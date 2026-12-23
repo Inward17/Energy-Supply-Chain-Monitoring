@@ -10,9 +10,9 @@ LOW <30 · MODERATE <50 · ELEVATED <65 · SEVERE <80 · CRITICAL.
   `disruption_type`. Indirect chokepoint exposure ×0.5; producer reached only via
   a transit chokepoint ×0.7. `directly_affected_chokepoints` NULL = legacy row →
   full severity; `[]` = indirect.
-- **ΔD_vessel**: tanker share per region per hourly bucket vs median of history
-  (self-calibrated). Gates: ≥12 typed vessels, ≥15% type coverage, ≥6 baseline
-  buckets, ≤3 h stale, ≥3 regions. Else falls back / reports `ais_status`.
+- **ΔD_vessel**: PortWatch tanker transits, 7-day mean vs the fixed 2025 average
+  (rolling would normalise the 2026 Hormuz closure). Gates: ≥4 days, ≤10 days
+  old, ≥3 chokepoints; else `ais_status` partial/unavailable.
 - **ΔP**: Brent z-score vs 30-day mean/σ; **ΔF**: BOAT ETF stress.
 - Confidence band applies only to the geopolitical component.
 - Backtests use a 3-signal composite (vessel weight redistributed); live does not.
@@ -21,6 +21,6 @@ Sentinel returns `{"events":[...]}` → list; types normalised to a fixed set,
 severity/confidence clamped, text truncated. Backtest takes the max-severity
 event per day (`run_backtest.pick_day_event`).
 
-**Data health** (frontend `feedHealth`): AIS ok/partial/down; news stale >24 h;
+**Data health** (frontend `feedHealth`): transits ok/partial/down; news stale >24 h;
 market stale >3 calendar days; Gemini configured. Missing vessel term is shown
 as "no data", never as 0.

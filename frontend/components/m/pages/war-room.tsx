@@ -215,7 +215,7 @@ export function WarRoomPage() {
                     <span>
                       News to {ai.evidence.newest_event_at ? new Date(ai.evidence.newest_event_at).toUTCString().slice(5, 16) : "unknown"}
                       {" · "}market close {ai.evidence.market_close ?? "unknown"}
-                      {" · "}AIS {ai.evidence.ais_status ?? "unknown"}
+                      {" · "}tanker transits {ai.evidence.ais_status ?? "unknown"}
                       {" · "}graph {ai.evidence.graph_status === "live" ? "live" : <span className="text-warn">seed data (not live)</span>}
                       {" · "}route {ai.evidence.route_basis}
                     </span>
