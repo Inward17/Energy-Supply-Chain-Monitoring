@@ -119,9 +119,9 @@ export function HistoryPage() {
             >
               <button type="button" onClick={() => setSel(ev.id)} aria-pressed={on} className="flex flex-col gap-1 text-left">
                 <span className="text-sm font-bold text-head">{ev.name}</span>
-                <span className="font-mono text-[11px] text-dim">{ev.span}</span>
-                {busy && <span className="font-mono text-[11px] text-accent">running {j.progress_pct ?? 0}% · {j.progress_note}</span>}
-                {failed && <span className="font-mono text-[11px] text-crit-text">failed at {j.progress_pct ?? 0}%</span>}
+                <span className="font-mono text-xs text-dim">{ev.span}</span>
+                {busy && <span className="font-mono text-xs text-accent-hi">running {j.progress_pct ?? 0}% · {j.progress_note}</span>}
+                {failed && <span className="font-mono text-xs text-crit-text">failed at {j.progress_pct ?? 0}%</span>}
               </button>
               {failed && <span className="text-xs leading-snug text-muted">{explain(j)}</span>}
             </div>
@@ -178,7 +178,7 @@ export function HistoryPage() {
             <Panel as="figure" className="m-0 flex flex-col gap-3 p-4 lg:p-[22px]">
               <div className="flex flex-wrap items-baseline justify-between gap-2.5">
                 <span className="text-[15px] font-bold text-head">{EVENTS.find((e) => e.id === sel)?.name} · SDI vs Brent</span>
-                <div className="flex gap-3.5 font-mono text-[11px] text-dim">
+                <div className="flex gap-3.5 font-mono text-xs text-dim">
                   <span className="flex items-center gap-1.5"><span className="h-[3px] w-3.5 bg-accent" />SDI</span>
                   <span className="flex items-center gap-1.5"><span className="h-[3px] w-3.5 bg-[var(--x-ffb86b)]" />Brent (${bLo.toFixed(0)}–{bHi.toFixed(0)})</span>
                 </div>
@@ -191,17 +191,18 @@ export function HistoryPage() {
                   { values: brent.map((b) => ((b - bLo) / (bHi - bLo || 1)) * 100), color: "var(--x-ffb86b)", width: 1.5, opacity: 0.85 },
                   { values: sdi, color: "var(--x-5aaeff)", width: 2 },
                 ]}
+                tip={(i) => [longDate(series[i].date), `SDI ${sdi[i].toFixed(1)}`, `Brent $${brent[i].toFixed(2)}`]}
               >
                 {(sx, sy, W) => (
                   <>
                     <line x1="0" y1={sy(thr)} x2={W} y2={sy(thr)} stroke="var(--x-f2c14e)" strokeDasharray="4 4" />
-                    <text x={W - 4} y={sy(thr) - 5} textAnchor="end" fill="var(--x-f2c14e)" fontFamily="var(--font-plex-mono)" fontSize="10">alert {thr}</text>
+                    <text x={W - 4} y={sy(thr) - 5} textAnchor="end" fill="var(--x-f2c14e)" fontFamily="var(--font-plex-mono)" fontSize="12">alert {thr}</text>
                     {ai >= 0 && mi > ai && <rect x={sx(ai)} y={sy(100)} width={sx(mi) - sx(ai)} height={sy(0) - sy(100)} fill="var(--x-5aaeff)" fillOpacity="0.06" />}
-                    {ai >= 0 && (<><line x1={sx(ai)} y1={sy(100)} x2={sx(ai)} y2={sy(0)} stroke="var(--x-5aaeff)" /><text x={sx(ai) + 5} y={sy(94)} fill="var(--x-5aaeff)" fontFamily="var(--font-plex-mono)" fontSize="10">SDI alert</text></>)}
-                    {mi >= 0 && (<><line x1={sx(mi)} y1={sy(100)} x2={sx(mi)} y2={sy(0)} stroke="var(--x-ffb86b)" /><text x={sx(mi) + 5} y={sy(94)} fill="var(--x-ffb86b)" fontFamily="var(--font-plex-mono)" fontSize="10">Brent &gt;1.5σ</text></>)}
-                    {ai >= 0 && mi > ai && <text x={(sx(ai) + sx(mi)) / 2} y={sy(84)} textAnchor="middle" fill="var(--x-9cceff)" fontFamily="var(--font-plex-mono)" fontSize="11">← {res.lead_time_days} days →</text>}
-                    <text x="0" y={sy(0) + 16} fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize="10">{longDate(series[0]?.date)}</text>
-                    <text x={W} y={sy(0) + 16} textAnchor="end" fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize="10">{longDate(series[series.length - 1]?.date)}</text>
+                    {ai >= 0 && (<><line x1={sx(ai)} y1={sy(100)} x2={sx(ai)} y2={sy(0)} stroke="var(--x-5aaeff)" /><text x={sx(ai) + 5} y={sy(94)} fill="var(--x-5aaeff)" fontFamily="var(--font-plex-mono)" fontSize="12">SDI alert</text></>)}
+                    {mi >= 0 && (<><line x1={sx(mi)} y1={sy(100)} x2={sx(mi)} y2={sy(0)} stroke="var(--x-ffb86b)" /><text x={sx(mi) + 5} y={sy(94)} fill="var(--x-ffb86b)" fontFamily="var(--font-plex-mono)" fontSize="12">Brent &gt;1.5σ</text></>)}
+                    {ai >= 0 && mi > ai && <text x={(sx(ai) + sx(mi)) / 2} y={sy(84)} textAnchor="middle" fill="var(--x-9cceff)" fontFamily="var(--font-plex-mono)" fontSize="12">← {res.lead_time_days} days →</text>}
+                    <text x="0" y={sy(0) + 16} fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize="12">{longDate(series[0]?.date)}</text>
+                    <text x={W} y={sy(0) + 16} textAnchor="end" fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize="12">{longDate(series[series.length - 1]?.date)}</text>
                   </>
                 )}
               </LineChart>
@@ -219,7 +220,7 @@ export function HistoryPage() {
               <Panel className="flex flex-col gap-3 p-4 lg:p-[22px]">
                 <div className="flex items-baseline justify-between">
                   <h2 className="text-[15px] font-bold text-head">Threshold sensitivity</h2>
-                  <span className="font-mono text-[11px] text-faint">days of warning per alert level</span>
+                  <span className="font-mono text-xs text-faint">days of warning per alert level</span>
                 </div>
                 <div className="grid grid-cols-[48px_1fr_72px] items-center gap-x-3 gap-y-2 font-mono text-xs">
                   {sens.map((s) => {

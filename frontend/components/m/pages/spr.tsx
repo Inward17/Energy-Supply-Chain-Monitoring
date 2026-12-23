@@ -138,7 +138,7 @@ export function SprPage() {
             <Panel as="figure" className="m-0 flex min-w-0 flex-[3_1_560px] flex-col gap-3 p-4 lg:p-[22px]">
               <div className="flex flex-wrap items-baseline justify-between gap-2.5">
                 <span className="text-[15px] font-bold text-head">Reserve level, % of capacity</span>
-                <div className="flex gap-3.5 font-mono text-[11px] text-dim">
+                <div className="flex gap-3.5 font-mono text-xs text-dim">
                   <span className="flex items-center gap-1.5"><span className="h-[3px] w-3.5 bg-crit" />no action</span>
                   <span className="flex items-center gap-1.5"><span className="h-[3px] w-3.5 bg-safe" />with levers</span>
                 </div>
@@ -151,13 +151,14 @@ export function SprPage() {
                   { values: series.map((p) => p.baseline), color: "var(--x-ff5a5f)" },
                   { values: series.map((p) => p.managed), color: "var(--x-3fcf8e)" },
                 ]}
+                tip={(i) => [`Day ${i}`, `No action ${series[i].baseline.toFixed(0)}%`, `With levers ${series[i].managed.toFixed(0)}%`]}
               >
                 {(sx, sy, W) => (
                   <>
                     <line x1="0" y1={sy(100)} x2={W} y2={sy(100)} stroke="var(--x-1a222c)" />
                     <line x1="0" y1={sy(50)} x2={W} y2={sy(50)} stroke="var(--x-1a222c)" />
                     <line x1="0" y1={sy(10)} x2={W} y2={sy(10)} stroke="var(--x-44201f)" strokeDasharray="3 4" />
-                    <text x="4" y={sy(10) - 5} fill="var(--x-ff8a8d)" fontFamily="var(--font-plex-mono)" fontSize="9">10% safety floor</text>
+                    <text x="4" y={sy(10) - 5} fill="var(--x-ff8a8d)" fontFamily="var(--font-plex-mono)" fontSize="12">10% safety floor</text>
                     {emptyFrom >= 0 && (
                       <>
                         <rect x={sx(emptyFrom)} y={sy(100)} width={sx(emptyTo > 0 ? emptyTo : series.length - 1) - sx(emptyFrom)} height={sy(0) - sy(100)} fill="var(--x-1c0f11)" opacity="0.7" />
@@ -169,24 +170,24 @@ export function SprPage() {
                     {lead < series.length && (
                       <>
                         <line x1={sx(lead)} y1={sy(100)} x2={sx(lead)} y2={sy(0)} stroke="var(--x-5aaeff)" strokeDasharray="4 4" />
-                        <text x={sx(lead) - 4} y={sy(92)} textAnchor="end" fill="var(--x-5aaeff)" fontFamily="var(--font-plex-mono)" fontSize="10">cargoes arrive · day {lead}</text>
+                        <text x={sx(lead) - 4} y={sy(92)} textAnchor="end" fill="var(--x-5aaeff)" fontFamily="var(--font-plex-mono)" fontSize="12">cargoes arrive · day {lead}</text>
                       </>
                     )}
-                    <text x="0" y={sy(0) + 16} fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize="10">day 0</text>
-                    <text x={W} y={sy(0) + 16} textAnchor="end" fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize="10">{series.length - 1}</text>
+                    <text x="0" y={sy(0) + 16} fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize="12">day 0</text>
+                    <text x={W} y={sy(0) + 16} textAnchor="end" fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize="12">{series.length - 1}</text>
                   </>
                 )}
               </LineChart>
             </Panel>
 
             <Panel className="flex min-w-0 flex-[2_1_320px] flex-col gap-2.5 p-4 lg:p-[22px]">
-              <span className="text-[15px] font-bold text-head">Demand levers {busy && <span className="font-mono text-[10px] text-dim">· updating</span>}</span>
+              <span className="text-[15px] font-bold text-head">Demand levers {busy && <span className="font-mono text-xs text-dim">· updating</span>}</span>
               {LEVERS.map((l) => {
                 const act = res.demand_actions.find((a) => a.action.toLowerCase().startsWith(l.label.split(" ")[0].toLowerCase()))
                 return (
                   <label key={l.key} className="flex min-h-14 items-center gap-3 rounded-xl border border-line bg-well p-3">
                     <input type="checkbox" checked={on[l.key]} onChange={(e) => setOn((p) => ({ ...p, [l.key]: e.target.checked }))} className="h-5 w-5 accent-safe" />
-                    <span className="flex flex-1 flex-col gap-0.5"><span className="text-[13px] text-head">{l.label} · {pct[l.key]}%</span><span className="text-[11px] text-dim">cost: {l.cost}{act?.ramp_days ? ` · full effect after ${act.ramp_days} d` : ""}</span></span>
+                    <span className="flex flex-1 flex-col gap-0.5"><span className="text-[13px] text-head">{l.label} · {pct[l.key]}%</span><span className="text-xs text-dim">cost: {l.cost}{act?.ramp_days ? ` · full effect after ${act.ramp_days} d` : ""}</span></span>
                     <span className="font-mono text-[13px]" style={{ color: on[l.key] ? "var(--x-3fcf8e)" : "var(--x-7a8697)" }}>{on[l.key] && act ? `−${act.saves_mbpd.toFixed(2)}` : "0.00"}</span>
                   </label>
                 )
@@ -199,8 +200,8 @@ export function SprPage() {
             <Panel className="flex min-w-0 flex-[1_1_320px] flex-col gap-3 p-4 lg:p-[22px]">
               <span className="text-[15px] font-bold text-head">Macro impact · no action</span>
               <div className="grid grid-cols-2 gap-2.5">
-                <div className="flex flex-col gap-1 rounded-xl bg-crit-soft p-3"><span className="font-mono text-[10px] text-crit-text">GDP</span><span className="text-[22px] font-bold text-head">{res.macro_gdp_impact_pct}</span><span className="text-[11px] text-muted">{res.macro_gdp_impact_usd}</span></div>
-                <div className="flex flex-col gap-1 rounded-xl bg-crit-soft p-3"><span className="font-mono text-[10px] text-crit-text">INFLATION</span><span className="text-[22px] font-bold text-head">{res.macro_infl_impact}</span><span className="text-[11px] text-muted">with levers: {res.macro_infl_adj.toLowerCase()}</span></div>
+                <div className="flex flex-col gap-1 rounded-xl bg-crit-soft p-3"><span className="text-xs text-crit-text">GDP</span><span className="text-[22px] font-bold text-head">{res.macro_gdp_impact_pct}</span><span className="text-xs text-muted">{res.macro_gdp_impact_usd}</span></div>
+                <div className="flex flex-col gap-1 rounded-xl bg-crit-soft p-3"><span className="text-xs text-crit-text">Inflation</span><span className="text-[22px] font-bold text-head">{res.macro_infl_impact}</span><span className="text-xs text-muted">with levers: {res.macro_infl_adj.toLowerCase()}</span></div>
               </div>
             </Panel>
             <Panel className="flex min-w-0 flex-[1_1_320px] flex-col gap-2.5 p-4 lg:p-[22px]">

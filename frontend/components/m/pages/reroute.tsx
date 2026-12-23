@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { fetchChokepoints, fetchGrades, fetchRefineries, fetchReroute, type RerouteResult } from "@/lib/api"
-import { Bar, ErrorNote, Eyebrow, Panel, Segmented, fmt, riskColor, riskText } from "../ui"
+import { Bar, ErrorNote, Eyebrow, Loading, Panel, Segmented, fmt, riskColor, riskText } from "../ui"
 
 export const DEFAULT_EXCLUDED = ["Russia", "Iran", "Venezuela", "Syria"]
 
@@ -96,6 +96,10 @@ export function ReroutePage() {
     }
   }
 
+  // Open on a real answer for the default case instead of an empty page.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { void run() }, [])
+
   const rows = (res?.procurement_matrix ?? []).filter((r) => r.lead_time_days <= maxLead)
   const best = rows.find((r) => r.recommended)
   const uniform = rows.length > 2 && rows.every((r) => r.landed_cost_usd === rows[0].landed_cost_usd && r.lead_time_days === rows[0].lead_time_days)
@@ -159,9 +163,7 @@ export function ReroutePage() {
         </div>
       )}
 
-      {!res && !busy && !err && (
-        <Panel className="p-6 text-sm text-dim">Choose a chokepoint to close and press Generate to rank alternative supply.</Panel>
-      )}
+      {!res && busy && <Loading label="Ranking alternative supply…" />}
 
       {res && (
         <>
@@ -171,7 +173,7 @@ export function ReroutePage() {
                 <span className="eyebrow text-safe">Recommended · {MODE_LABEL[mode]}</span>
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div className="flex flex-col gap-1">
-                    <span className="text-xl font-bold text-head [font-stretch:108%] lg:text-2xl">{best.crude_grade} · {best.country}{best.sanctioned && <span className="ml-2 rounded bg-crit-soft px-1.5 py-0.5 font-mono text-[10px] text-crit-text" title="On the sanctioned-source list. A country list is not full sanctions screening.">sanctioned</span>}</span>
+                    <span className="text-xl font-bold text-head [font-stretch:108%] lg:text-2xl">{best.crude_grade} · {best.country}{best.sanctioned && <span className="ml-2 rounded bg-crit-soft px-1.5 py-0.5 font-mono text-xs text-crit-text" title="On the sanctioned-source list. A country list is not full sanctions screening.">sanctioned</span>}</span>
                     <span className="text-[13px] text-muted">{best.export_port} → {res.destination_refinery} · {routeNote(best.route_basis, blocked)}</span>
                   </div>
                   <span className="text-3xl font-bold text-head [font-stretch:108%] lg:text-4xl">${fmt(best.landed_cost_usd)}<span className="text-[13px] font-normal text-dim"> /bbl landed</span></span>
@@ -179,7 +181,7 @@ export function ReroutePage() {
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   {[["Lead time", `${best.lead_time_days.toFixed(1)} d`], ["Freight", `+$${fmt(best.freight_premium)}`], ["Route risk", fmt(best.risk_score)], ["Match", best.match_type]].map(([k, v]) => (
                     <div key={k} className="flex flex-col gap-1 rounded-[10px] bg-[var(--x-0a1410)] p-2.5">
-                      <span className="font-mono text-[10px] uppercase text-dim">{k}</span>
+                      <span className="text-xs text-dim">{k}</span>
                       <span className={`text-base font-semibold ${k === "Match" && v === "exact" ? "text-safe" : "text-head"}`}>{v}</span>
                     </div>
                   ))}
@@ -208,7 +210,7 @@ export function ReroutePage() {
           <Panel className="flex flex-col p-4 lg:p-[22px]">
             <div className="flex items-baseline justify-between pb-3">
               <h2 className="text-[15px] font-bold text-head">Procurement matrix</h2>
-              <span className="font-mono text-[11px] text-faint">{rows.length} of {res.procurement_matrix.length} options · by {mode === "cost" ? "cost" : mode === "speed" ? "time" : "composite score"}</span>
+              <span className="font-mono text-xs text-faint">{rows.length} of {res.procurement_matrix.length} options · by {mode === "cost" ? "cost" : mode === "speed" ? "time" : "composite score"}</span>
             </div>
             {uniform && (
               <p className="mb-3 rounded-lg border border-warn-boxline bg-warn-box px-3 py-2 text-xs text-fg">
@@ -219,10 +221,10 @@ export function ReroutePage() {
             <div className="flex flex-col gap-2.5 lg:hidden">
               {rows.map((r, i) => (
                 <div key={`${r.export_port}-${r.crude_grade}`} className={`grid grid-cols-[28px_1fr_auto] items-center gap-2.5 rounded-[14px] border p-3.5 ${r.risk_score >= 0.4 ? "border-orange-line" : i === 0 ? "border-safe-line" : "border-line"} bg-panel`}>
-                  <span className="font-mono text-[11px] text-faint">{String(i + 1).padStart(2, "0")}</span>
-                  <span className="flex flex-col gap-0.5"><span className="text-sm text-head">{r.crude_grade} · {r.country}{r.sanctioned && <span className="ml-2 rounded bg-crit-soft px-1.5 py-0.5 font-mono text-[10px] text-crit-text" title="On the sanctioned-source list. A country list is not full sanctions screening.">sanctioned</span>}</span>
-                    <span className="font-mono text-[11px]" style={{ color: riskText(r.risk_score) === "var(--x-aeb8c5)" ? "var(--x-94a0af)" : riskText(r.risk_score) }}>{r.lead_time_days.toFixed(1)} d · risk {r.risk_score.toFixed(2)}</span>
-                    {r.route_basis && r.route_basis !== "verified" && <span className="text-[11px] text-warn">route {r.route_basis}</span>}</span>
+                  <span className="font-mono text-xs text-faint">{String(i + 1).padStart(2, "0")}</span>
+                  <span className="flex flex-col gap-0.5"><span className="text-sm text-head">{r.crude_grade} · {r.country}{r.sanctioned && <span className="ml-2 rounded bg-crit-soft px-1.5 py-0.5 font-mono text-xs text-crit-text" title="On the sanctioned-source list. A country list is not full sanctions screening.">sanctioned</span>}</span>
+                    <span className="font-mono text-xs" style={{ color: riskText(r.risk_score) === "var(--x-aeb8c5)" ? "var(--x-94a0af)" : riskText(r.risk_score) }}>{r.lead_time_days.toFixed(1)} d · risk {r.risk_score.toFixed(2)}</span>
+                    {r.route_basis && r.route_basis !== "verified" && <span className="text-xs text-warn">route {r.route_basis}</span>}</span>
                   <span className="font-mono text-sm text-head">${fmt(r.landed_cost_usd)}</span>
                 </div>
               ))}
@@ -231,9 +233,9 @@ export function ReroutePage() {
             <div className="hidden overflow-x-auto lg:block">
               <table className="w-full min-w-[760px] border-collapse text-[13px]">
                 <thead>
-                  <tr className="text-left font-mono text-[10px] tracking-[0.1em] text-faint">
+                  <tr className="text-left text-xs text-faint">
                     {["#", "Grade · origin", "Port", "Landed", "Lead", "Route risk", "Score"].map((h, i) => (
-                      <th key={h} scope="col" className={`px-2.5 py-2 font-medium uppercase ${i >= 3 && i !== 5 ? "text-right" : ""}`}>{h}</th>
+                      <th key={h} scope="col" className={`px-2.5 py-2 font-medium ${i >= 3 && i !== 5 ? "text-right" : ""}`}>{h}</th>
                     ))}
                   </tr>
                 </thead>
@@ -241,8 +243,8 @@ export function ReroutePage() {
                   {rows.map((r, i) => (
                     <tr key={`${r.export_port}-${r.crude_grade}`} className={i === 0 ? "bg-safe-soft" : "border-t border-hair"}>
                       <td className={`px-2.5 py-3 font-mono ${i === 0 ? "text-safe" : "text-faint"}`}>{String(i + 1).padStart(2, "0")}</td>
-                      <td className={`px-2.5 py-3 ${i === 0 ? "font-semibold text-head" : "text-fg"}`}>{r.crude_grade} · {r.country}{r.sanctioned && <span className="ml-2 rounded bg-crit-soft px-1.5 py-0.5 font-mono text-[10px] text-crit-text" title="On the sanctioned-source list. A country list is not full sanctions screening.">sanctioned</span>}{r.match_type !== "exact" && <span className="ml-2 font-mono text-[10px] text-warn">{r.match_type}</span>}</td>
-                      <td className="px-2.5 py-3 text-muted">{r.export_port}{r.route_basis && r.route_basis !== "verified" && <span className="ml-1.5 text-[11px] text-warn" title={routeNote(r.route_basis, blocked)}>· {r.route_basis}</span>}</td>
+                      <td className={`px-2.5 py-3 ${i === 0 ? "font-semibold text-head" : "text-fg"}`}>{r.crude_grade} · {r.country}{r.sanctioned && <span className="ml-2 rounded bg-crit-soft px-1.5 py-0.5 font-mono text-xs text-crit-text" title="On the sanctioned-source list. A country list is not full sanctions screening.">sanctioned</span>}{r.match_type !== "exact" && <span className="ml-2 font-mono text-xs text-warn">{r.match_type}</span>}</td>
+                      <td className="px-2.5 py-3 text-muted">{r.export_port}{r.route_basis && r.route_basis !== "verified" && <span className="ml-1.5 text-xs text-warn" title={routeNote(r.route_basis, blocked)}>· {r.route_basis}</span>}</td>
                       <td className="px-2.5 py-3 text-right font-mono">${fmt(r.landed_cost_usd)}</td>
                       <td className="px-2.5 py-3 text-right font-mono">{r.lead_time_days.toFixed(1)} d</td>
                       <td className="px-2.5 py-3"><span className="flex items-center gap-2"><span className="w-20"><Bar value={r.risk_score} color={riskColor(r.risk_score)} /></span><span className="font-mono" style={{ color: riskText(r.risk_score) }}>{dot(r.risk_score)}</span></span></td>

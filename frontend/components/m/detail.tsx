@@ -77,13 +77,13 @@ function Contributor({ c, driver }: { c: RiskContributor; driver: boolean }) {
         <div className="min-w-0">
           <p className="text-[13px] font-semibold text-head">
             {c.region || "Unknown region"}
-            {driver && <span className="ml-2 font-mono text-[10px] tracking-[0.1em] text-crit-text">SETS SCORE</span>}
+            {driver && <span className="ml-2 font-mono text-xs text-crit-text">Sets the score</span>}
           </p>
-          <p className="mt-0.5 text-[11px] text-dim">{c.basis}</p>
+          <p className="mt-0.5 text-xs text-dim">{c.basis}</p>
         </div>
         <span className="font-mono text-sm" style={{ color: riskColor(c.contribution) }}>{c.contribution.toFixed(3)}</span>
       </div>
-      <p className="mt-2 font-mono text-[10px] text-faint">
+      <p className="mt-2 font-mono text-xs text-faint">
         severity {c.severity.toFixed(2)}
         {c.multiplier !== 1 && ` × ${c.multiplier} discount`}
         {c.age_hours != null && ` · decayed over ${c.age_hours}h`}
@@ -144,7 +144,7 @@ function EventBody({ e }: { e: RiskEventDetail }) {
         <SevChip v={e.severity} />
         <div className="flex flex-col">
           <span className="text-base font-bold text-head">{titleCase(e.disruption_type)}</span>
-          <span className="font-mono text-[11px] text-dim">{e.region} · scored {shortDate(e.scored_at)}</span>
+          <span className="font-mono text-xs text-dim">{e.region} · scored {shortDate(e.scored_at)}</span>
         </div>
       </div>
       <Bar value={e.severity} color={riskColor(e.severity)} />

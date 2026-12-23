@@ -1,8 +1,9 @@
 "use client"
 
 import { useCallback, useEffect, useState, type ReactNode } from "react"
-import { DataProvider, FEED_COLOR, feedHealth, healthSummary, useData } from "./data"
+import { DataProvider, FEED_COLOR, useData, useHealth } from "./data"
 import { DetailProvider } from "./detail"
+import { Brand, Logo } from "./logo"
 import { FilterPanel, HealthPanel } from "./panels"
 import { Sheet } from "./sheet"
 import { ThemeToggle } from "./theme"
@@ -20,7 +21,7 @@ export type PageKey = "overview" | "map" | "risk" | "market" | "reroute" | "spr"
 
 const PAGES: Record<PageKey, { title: string; sub: string }> = {
   overview: { title: "Overview", sub: "" },
-  map: { title: "Threat Map", sub: "Chokepoint risk & vessel tracking" },
+  map: { title: "Threat Map", sub: "Risk and tanker traffic at each chokepoint" },
   risk: { title: "Risk Intelligence", sub: "Sentinel events · SDI timeline · chokepoint & producer exposure" },
   market: { title: "Market Pulse", sub: "Crude, gas, energy equities & tanker freight" },
   reroute: { title: "Reroute Matrix", sub: "Alternative supply if a chokepoint closes" },
@@ -48,17 +49,6 @@ function Icon({ name, size = 16 }: { name: string; size?: number }) {
   )
 }
 
-function Logo({ size = 32 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <circle cx="16" cy="16" r="15" fill="var(--x-0f1c2b)" stroke="var(--x-24405f)" />
-      <path d="M16 4v24M4 16h24" stroke="var(--x-24405f)" strokeWidth="1" />
-      <circle cx="16" cy="16" r="6" fill="none" stroke="var(--x-5aaeff)" strokeWidth="2" />
-      <circle cx="16" cy="16" r="2" fill="var(--x-5aaeff)" />
-    </svg>
-  )
-}
-
 function usePage(): [PageKey, (p: PageKey) => void] {
   const read = () => {
     if (typeof window === "undefined") return "overview" as PageKey
@@ -82,8 +72,7 @@ function usePage(): [PageKey, (p: PageKey) => void] {
 // ── Status pill ──────────────────────────────────────────────────────────────
 
 function StatusPill({ onClick, compact = false }: { onClick: () => void; compact?: boolean }) {
-  const { live, failed } = useData()
-  const s = healthSummary(live, failed)
+  const s = useHealth()
   const sty = {
     ok: "border-safe-line bg-safe-soft text-safe",
     degraded: "border-warn-line bg-warn-soft text-warn",
@@ -109,8 +98,8 @@ function StatusPill({ onClick, compact = false }: { onClick: () => void; compact
 
 function Sidebar({ page, go, onHealth }: { page: PageKey; go: (p: PageKey) => void; onHealth: () => void }) {
   const { live, failed } = useData()
-  const feeds = feedHealth(live)
-  const s = healthSummary(live, failed)
+  const s = useHealth()
+  const feeds = s.feeds
   const item = (k: PageKey) => {
     const on = page === k
     return (
@@ -130,13 +119,7 @@ function Sidebar({ page, go, onHealth }: { page: PageKey; go: (p: PageKey) => vo
   }
   return (
     <nav aria-label="Primary" className="sticky top-0 hidden h-screen w-[240px] shrink-0 flex-col gap-6 overflow-y-auto border-r border-hair bg-side px-3.5 py-5 lg:flex">
-      <div className="flex items-center gap-2.5 px-1.5">
-        <Logo />
-        <div className="flex flex-col">
-          <span className="text-[15px] font-extrabold tracking-[0.16em] text-head [font-stretch:125%]">MERIDIAN</span>
-          <span className="font-mono text-[10px] tracking-[0.16em] text-faint">RESILIENCE OS</span>
-        </div>
-      </div>
+      <a href="/" aria-label="MERIDIAN home" className="self-start rounded-lg px-1.5"><Brand /></a>
       <div className="flex flex-col gap-0.5">
         <span className="eyebrow px-2.5 pb-2 text-faint">Monitor</span>
         {(["overview", "map", "risk", "market"] as PageKey[]).map(item)}
@@ -156,12 +139,12 @@ function Sidebar({ page, go, onHealth }: { page: PageKey; go: (p: PageKey) => vo
           </span>
         </span>
         <span className="flex gap-[3px]">
-          {(feeds.length ? feeds : Array.from({ length: 5 }, () => null)).map((f, i) => (
+          {(feeds.length ? feeds : Array.from({ length: s.total }, () => null)).map((f, i) => (
             <span key={i} className="h-1 flex-1 rounded-full" style={{ background: f ? FEED_COLOR[f.state] : "var(--x-1a2330)" }} />
           ))}
         </span>
         <span className="text-xs leading-snug text-muted">
-          {failed ? "Backend offline" : s.problems.length ? s.problems.map((p) => p.name.split(" ")[0]).join(" · ") + " need attention" : live ? "All feeds live" : "Checking…"}
+          {failed ? "Backend offline" : s.problems.length ? s.problems.map((p) => p.name.split(" ")[0]).join(" · ") + (s.problems.length > 1 ? " need attention" : " needs attention") : live ? "All feeds live" : "Checking…"}
         </span>
       </button>
     </nav>
@@ -192,7 +175,7 @@ function TabBar({ page, go }: { page: PageKey; go: (p: PageKey) => void }) {
             href={`#${t.key}`}
             aria-current={on ? "page" : undefined}
             onClick={(e) => { e.preventDefault(); go(t.key) }}
-            className={`flex min-h-[52px] flex-col items-center justify-center gap-1 text-[11px] ${on ? "text-accent" : "text-dim"}`}
+            className={`flex min-h-[52px] flex-col items-center justify-center gap-1 text-xs ${on ? "text-accent" : "text-dim"}`}
           >
             <Icon name={t.icon} size={20} />
             {t.label}
@@ -254,6 +237,8 @@ function Chrome() {
 
   return (
     <div className="flex min-h-screen bg-ground text-fg">
+      {/* A plain #main href would be read as a page by the hash router. */}
+      <a href="#main" className="skip" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus() }}>Skip to content</a>
       <Sidebar page={page} go={go} onHealth={() => setSheet("health")} />
 
       <div className="flex min-w-0 flex-1 flex-col pb-[84px] lg:pb-0">
@@ -261,7 +246,7 @@ function Chrome() {
         <header className="sticky top-0 z-[800] hidden flex-wrap items-center justify-between gap-4 border-b border-hair bg-top px-8 py-4 lg:flex">
           <div className="flex flex-col gap-1">
             <h1 className="text-[22px] font-bold tracking-[-0.01em] text-head [font-stretch:112%]">{meta.title}</h1>
-            <span className="font-mono text-[11px] text-dim">
+            <span className="text-[13px] text-dim">
               {meta.sub || (live ? `Snapshot ${utcTime(live.computed_at)}` : "Loading snapshot…")}
             </span>
           </div>
@@ -290,10 +275,8 @@ function Chrome() {
         {/* Mobile app bar */}
         <header className="sticky top-0 z-[800] flex items-center justify-between border-b border-hair bg-side px-4 pb-3 pt-3.5 lg:hidden">
           <div className="flex min-w-0 items-center gap-2.5">
-            <Logo size={30} />
-            <span className="truncate text-base font-bold text-head">
-              {page === "overview" ? "MERIDIAN" : page === "war" ? "War Room" : meta.title}
-            </span>
+            <a href="/" aria-label="MERIDIAN home" className="-m-1.5 rounded-lg p-1.5"><Logo size={30} /></a>
+            <h1 className="truncate text-base font-bold text-head">{page === "war" ? "War Room" : meta.title}</h1>
           </div>
           <div className="flex items-center gap-2">
             <StatusPill compact onClick={() => setSheet("health")} />
@@ -309,7 +292,7 @@ function Chrome() {
         </header>
         <SubSwitch page={page} go={go} />
 
-        <main className="w-full max-w-[1240px] flex-1 px-4 py-4 lg:px-8 lg:py-6">{body}</main>
+        <main id="main" tabIndex={-1} className="w-full outline-none max-w-[1240px] flex-1 px-4 py-4 lg:px-8 lg:py-6">{body}</main>
       </div>
 
       <TabBar page={page} go={go} />

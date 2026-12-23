@@ -16,7 +16,8 @@
   bootstrap + theme script). `connect-src` hard-codes the Render URL.
 - Neon/GitHub Actions that get secrets are pinned to commit SHAs.
 - Leaflet colours resolved from CSS vars via `cssColor()` (SVG attrs).
-- Hash routing (`#page`) — static export, no server routes.
+- Hash routing (`/dashboard/#page`) — static export, no server routes;
+  `trailingSlash` so every static host serves `dashboard/index.html`.
 
 - Primary ingestion is Render's in-process worker behind an uptime monitor;
   `ingest.yml` is a backup (GitHub ran its hourly schedule about every 8 h).

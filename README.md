@@ -383,7 +383,9 @@ are sanitised and delimited as data. Cached 30 minutes per input set.
 
 ## Dashboard Pages
 
-Hash-routed (`#overview`, `#map`, …). Desktop shows a sidebar; phones show a
+`/` is the landing page: what the tool answers, the live score and chokepoint
+map, and its limits. The dashboard is at `/dashboard/`, hash-routed (`#overview`,
+`#map`, …); older `/#map` style links redirect there. Desktop shows a sidebar; phones show a
 five-tab bar (Overview · Map · Risk · Markets · Respond) with sub-switches.
 
 | Page | What it shows |
@@ -420,6 +422,11 @@ The MERIDIAN design comes from Claude Design canvases (copies in
   Utility classes (`bg-panel`, `text-head`, `bg-crit-soft`, …) map onto them.
 - **Theme** is applied by a tiny pre-paint script (`components/m/theme-script.ts`,
   storage key `meridian-v2-theme`) so there is no flash, and toggled from the header.
+- **Type:** Archivo for text, IBM Plex Mono for figures and timestamps only.
+  12px is the minimum size; `LineChart`/`SdiTrace` draw at one SVG unit per CSS
+  pixel so chart labels keep it too.
+- **Accessibility:** text meets 4.5:1 in both themes, keyboard focus shows one
+  ring, `prefers-reduced-motion` is respected, and there is a skip link.
 - **Charts and Leaflet** need concrete colours in SVG attributes, so they resolve
   the CSS variables at runtime with `cssColor()`.
 - **Basemap:** CARTO when `NEXT_PUBLIC_CARTO_KEY` is set, otherwise Esri tiles.

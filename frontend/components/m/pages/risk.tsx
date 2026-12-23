@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import type { ProducerRisk } from "@/lib/api"
-import { components, feedHealth, useData } from "../data"
+import { components, useData, useHealth } from "../data"
 import { useDetail } from "../detail"
 import { SdiTrace } from "../charts"
 import { Bar, Panel, SevChip, ago, fmt, riskColor, riskText, shortDate, titleCase } from "../ui"
@@ -39,9 +39,9 @@ export function RiskPage({ go }: { go: (p: PageKey) => void }) {
   const groups = groupProducers(producers)
   const floor = groups.filter((g) => g.exposure === "baseline")
   const active = groups.filter((g) => g.exposure !== "baseline")
-  const newsStale = feedHealth(live).find((f) => f.key === "news")?.state !== "ok"
+  const newsStale = useHealth().problems.some((f) => f.key === "news")
 
-  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })
+  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" })
 
   return (
     <div className="flex flex-col gap-4">
@@ -70,7 +70,7 @@ export function RiskPage({ go }: { go: (p: PageKey) => void }) {
         <Panel id="ri-ev" className="min-w-0 flex min-h-[440px] scroll-mt-28 flex-col gap-3 p-5 lg:p-[22px]">
           <div className="flex items-baseline justify-between">
             <h2 className="text-[15px] font-bold text-head">Sentinel risk events</h2>
-            <span className={`font-mono text-[11px] ${newsStale ? "text-warn" : "text-dim"}`}>newest {ago(events[0]?.scored_at)}</span>
+            <span className={`font-mono text-xs ${newsStale ? "text-warn" : "text-dim"}`}>newest {ago(events[0]?.scored_at)}</span>
           </div>
           <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
             {[["all", `All ${visibleEvents.length}`], ...types.map(([t, n]) => [t, `${titleCase(t)} ${n}`])].map(([t, l]) => (
@@ -79,7 +79,7 @@ export function RiskPage({ go }: { go: (p: PageKey) => void }) {
                 type="button"
                 aria-pressed={type === t}
                 onClick={() => setType(t)}
-                className={`shrink-0 rounded-full px-2.5 py-1.5 text-[11px] ${type === t ? "bg-fg font-semibold text-ground" : "border border-edge text-muted"}`}
+                className={`shrink-0 rounded-full px-3 py-2 text-xs ${type === t ? "bg-fg font-semibold text-ground" : "border border-edge text-muted"}`}
               >
                 {l}
               </button>
@@ -87,11 +87,11 @@ export function RiskPage({ go }: { go: (p: PageKey) => void }) {
           </div>
           <div className="flex max-h-[420px] flex-col overflow-y-auto">
             {list.length ? list.slice(0, 20).map((e) => (
-              <button key={e.id} type="button" onClick={() => open({ kind: "event", id: e.id })} className="flex min-h-[60px] gap-3 border-t border-hair py-3 text-left">
+              <button key={e.id} type="button" onClick={() => open({ kind: "event", id: e.id })} className="flex min-h-[60px] shrink-0 gap-3 border-t border-hair py-3 text-left">
                 <SevChip v={e.severity} />
                 <span className="flex min-w-0 flex-col gap-1">
                   <span className="line-clamp-2 text-[13px] text-head">{e.summary.split(/(?<=\.)\s/)[0]}</span>
-                  <span className="font-mono text-[11px] text-dim">{e.region} · {titleCase(e.disruption_type)} · {shortDate(e.scored_at)}</span>
+                  <span className="font-mono text-xs text-dim">{e.region} · {titleCase(e.disruption_type)} · {shortDate(e.scored_at)}</span>
                 </span>
               </button>
             )) : <p className="py-6 text-sm text-dim">No events match the filters.</p>}
@@ -102,13 +102,13 @@ export function RiskPage({ go }: { go: (p: PageKey) => void }) {
         <Panel id="ri-sdi" className="min-w-0 flex min-h-[440px] scroll-mt-28 flex-col gap-3.5 p-5 lg:p-[22px]">
           <div className="flex items-baseline justify-between">
             <h2 className="text-[15px] font-bold text-head">SDI timeline</h2>
-            {live && <span className="font-mono text-[11px] text-dim">{live.sdi_score.toFixed(1)} now · {live.sdi_band}</span>}
+            {live && <span className="font-mono text-xs text-dim">{live.sdi_score.toFixed(1)} now · {live.sdi_band}</span>}
           </div>
-          <SdiTrace points={timeline} events={events} height={230} />
+          <SdiTrace points={timeline} events={events} height={360} />
           <div className="mt-auto grid grid-cols-4 gap-2.5 border-t border-hair pt-3">
             {comp.map((c) => (
               <div key={c.key} className="flex flex-col gap-1">
-                <span className="text-[11px] text-muted">{c.short}</span>
+                <span className="text-xs text-muted">{c.short}</span>
                 <span className="font-mono text-[15px]" style={{ color: c.missing ? "var(--x-ff8a8d)" : "var(--x-f5f7fa)" }}>{c.missing ? "—" : c.pts.toFixed(1)}</span>
               </div>
             ))}
@@ -118,8 +118,8 @@ export function RiskPage({ go }: { go: (p: PageKey) => void }) {
         {/* 3 · Chokepoints */}
         <Panel id="ri-cp" className="min-w-0 flex min-h-[440px] scroll-mt-28 flex-col p-5 lg:p-[22px]">
           <h2 className="mb-2 text-[15px] font-bold text-head">Chokepoint risk matrix</h2>
-          <div className="grid grid-cols-[minmax(0,1fr)_56px_40px_40px] gap-2.5 pb-2 font-mono text-[10px] tracking-[0.1em] text-faint sm:grid-cols-[minmax(0,1fr)_110px_52px_64px]">
-            <span>CHOKEPOINT</span><span>RISK</span><span className="text-right">SCORE</span><span className="text-right">FLOW</span>
+          <div className="grid grid-cols-[minmax(0,1fr)_56px_40px_40px] gap-2.5 pb-2 text-xs text-faint sm:grid-cols-[minmax(0,1fr)_110px_52px_64px]">
+            <span>Chokepoint</span><span>Risk</span><span className="text-right">Score</span><span className="text-right">mbpd</span>
           </div>
           {[...chokepoints].sort((a, b) => b.risk_score - a.risk_score).map((c, i) => (
             <button
@@ -142,20 +142,20 @@ export function RiskPage({ go }: { go: (p: PageKey) => void }) {
         <Panel id="ri-pr" className="min-w-0 flex min-h-[440px] scroll-mt-28 flex-col p-5 lg:p-[22px]">
           <div className="mb-2 flex items-baseline justify-between">
             <h2 className="text-[15px] font-bold text-head">Producer risk matrix</h2>
-            <span className="font-mono text-[11px] text-faint">{producers.length} producers · {floor.reduce((a, g) => a + g.names.length, 0)} at floor</span>
+            <span className="font-mono text-xs text-faint">{producers.length} producers · {floor.reduce((a, g) => a + g.names.length, 0)} at floor</span>
           </div>
-          <div className="grid grid-cols-[minmax(0,1fr)_54px_56px_36px] gap-2.5 pb-2 font-mono text-[10px] tracking-[0.1em] text-faint sm:grid-cols-[minmax(0,1fr)_84px_110px_48px]">
-            <span>PRODUCER</span><span>EXPOSURE</span><span>RISK</span><span className="text-right">SCORE</span>
+          <div className="grid grid-cols-[minmax(0,1fr)_60px_48px_36px] gap-2.5 pb-2 text-xs text-faint sm:grid-cols-[minmax(0,1fr)_84px_110px_48px]">
+            <span>Producer</span><span>Exposure</span><span>Risk</span><span className="text-right">Score</span>
           </div>
           {[...active, ...(showFloor ? floor : [])].map((g) => (
             <button
               key={g.names.join()}
               type="button"
               onClick={() => open({ kind: "producer", name: g.names[0] })}
-              className="grid min-h-11 grid-cols-[minmax(0,1fr)_54px_56px_36px] items-center gap-2.5 border-t border-hair py-1.5 text-left text-[13px] sm:grid-cols-[minmax(0,1fr)_84px_110px_48px]"
+              className="grid min-h-11 grid-cols-[minmax(0,1fr)_60px_48px_36px] items-center gap-2.5 border-t border-hair py-1.5 text-left text-[13px] sm:grid-cols-[minmax(0,1fr)_84px_110px_48px]"
             >
               <span className="text-head">{g.names.join(" · ")}</span>
-              <span className="font-mono text-[11px]" style={{ color: EXPOSURE_COLOR[g.exposure] ?? "var(--x-aeb8c5)" }}>{g.exposure}</span>
+              <span className="font-mono text-xs" style={{ color: EXPOSURE_COLOR[g.exposure] ?? "var(--x-aeb8c5)" }}>{g.exposure}</span>
               <Bar value={g.score} color={riskColor(g.score)} />
               <span className="text-right font-mono" style={{ color: riskText(g.score) }}>{fmt(g.score)}</span>
             </button>
@@ -169,7 +169,7 @@ export function RiskPage({ go }: { go: (p: PageKey) => void }) {
         </Panel>
       </div>
 
-      <button type="button" onClick={() => go("history")} className="self-start text-[13px] font-semibold text-accent lg:hidden">
+      <button type="button" onClick={() => go("history")} className="textlink self-start text-[13px] font-semibold text-accent-hi lg:hidden">
         Backtests →
       </button>
     </div>

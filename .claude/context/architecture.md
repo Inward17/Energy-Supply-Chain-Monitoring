@@ -37,6 +37,9 @@ Endpoints: `/healthz` (no DB), `/api/metrics/live`, `/api/risk/{events,events/{i
 
 - `app/` — layout (fonts, pre-paint theme script), `globals.css` (all colours
   are `--x-<darkhex>` CSS vars; `html.light` swaps values).
+- `app/page.tsx` → `components/landing/landing.tsx` (landing at `/`, redirects old
+  `/#page` links); `app/dashboard/page.tsx` → the app at `/dashboard/`.
+- `components/m/logo.tsx` — fixed brand artwork; do not restyle.
 - `components/m/shell.tsx` — hash router (`#overview|map|risk|market|reroute|spr|war|history`),
   desktop sidebar ≥lg, mobile 5-tab bar (Overview·Map·Risk·Markets·Respond) + sub-switches.
 - `components/m/data.tsx` — one shared fetch cycle (30 s, pauses when tab hidden),

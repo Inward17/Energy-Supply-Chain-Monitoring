@@ -1,9 +1,24 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import type { RiskEvent, SdiPoint } from "@/lib/api"
 import { shortDate } from "./ui"
 
 const GAP_MS = 12 * 3600 * 1000
+
+/** Width of the chart's box, so one SVG unit is one CSS pixel and chart text
+ *  stays at its stated size on every screen. */
+function useWidth(): [(el: HTMLDivElement | null) => void, number] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null)
+  const [w, setW] = useState(640)
+  useEffect(() => {
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => setW(Math.max(200, Math.round(e.contentRect.width))))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [el])
+  return [setEl, w]
+}
 
 /** SDI over time. Stretches with no snapshots (worker asleep) are hatched and
  *  bridged with a dashed line, so a drawn trend is never mistaken for a
@@ -20,7 +35,8 @@ export function SdiTrace({
   height?: number
   compact?: boolean
 }) {
-  const W = 640, H = height, top = compact ? 8 : 40, bottom = H - 24
+  const [box, W] = useWidth()
+  const H = height, top = compact ? 10 : 58, bottom = H - 24
   const pts = [...points]
     .map((p) => ({ t: new Date(p.scored_at).getTime(), v: p.sdi_score }))
     .filter((p) => !Number.isNaN(p.t))
@@ -66,10 +82,10 @@ export function SdiTrace({
   const last = pts[pts.length - 1]
   const guides = [30, 50, 65].filter((g) => g > lo && g < hi)
   const label = `SDI from ${pts[0].v.toFixed(1)} on ${shortDate(new Date(t0).toISOString())} to ${last.v.toFixed(1)} on ${shortDate(new Date(t1).toISOString())}${gaps.length ? `, with ${gaps.length} gap${gaps.length > 1 ? "s" : ""} in the data` : ""}.`
-  const fs = compact ? 18 : 10
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={label}>
+    <div ref={box}>
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} role="img" aria-label={label}>
       <defs>
         <pattern id="sdi-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           <rect width="2" height="6" fill="var(--x-1e2731)" />
@@ -83,7 +99,7 @@ export function SdiTrace({
         <g key={g}>
           <line x1="0" y1={y(g)} x2={W} y2={y(g)} stroke={g === 65 ? "var(--x-3a2414)" : g === 50 ? "var(--x-33290f)" : "var(--x-14322a)"} strokeDasharray="2 4" />
           {!compact && (
-            <text x={W - 4} y={y(g) - 4} textAnchor="end" fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize="9">
+            <text x={W - 4} y={y(g) - 4} textAnchor="end" fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize="12">
               {g}
             </text>
           )}
@@ -93,7 +109,7 @@ export function SdiTrace({
         <g key={i}>
           <rect x={x(a)} y={top - 8} width={x(b) - x(a)} height={bottom - top + 8} fill="url(#sdi-hatch)" />
           {!compact && x(b) - x(a) > 120 && (
-            <text x={(x(a) + x(b)) / 2} y={bottom - 6} textAnchor="middle" fill="var(--x-94a0af)" fontFamily="var(--font-plex-mono)" fontSize="10">
+            <text x={(x(a) + x(b)) / 2} y={bottom - 6} textAnchor="middle" fill="var(--x-94a0af)" fontFamily="var(--font-plex-mono)" fontSize="12">
               no snapshots · {Math.round((b - a) / 86400000)}d
             </text>
           )}
@@ -106,41 +122,42 @@ export function SdiTrace({
       )}
       {runs.slice(1).map((r, i) => {
         const a = runs[i][runs[i].length - 1]
-        return <path key={`g${i}`} d={`M${a.x} ${a.y} L${r[0].x} ${r[0].y}`} fill="none" stroke="var(--x-f5f7fa)" strokeWidth={compact ? 2.5 : 1.2} strokeDasharray="3 5" opacity="0.5" />
+        return <path key={`g${i}`} d={`M${a.x} ${a.y} L${r[0].x} ${r[0].y}`} fill="none" stroke="var(--x-f5f7fa)" strokeWidth={1.2} strokeDasharray="3 5" opacity="0.5" />
       })}
       {runs.map((r, i) =>
         r.length > 1 ? (
-          <path key={`l${i}`} d={path(r)} fill="none" stroke="var(--x-f5f7fa)" strokeWidth={compact ? 5 : 2.5} strokeLinejoin="round" strokeLinecap="round" />
+          <path key={`l${i}`} d={path(r)} fill="none" stroke="var(--x-f5f7fa)" strokeWidth={compact ? 2 : 2.5} strokeLinejoin="round" strokeLinecap="round" />
         ) : (
-          <circle key={`p${i}`} cx={r[0].x} cy={r[0].y} r={compact ? 5 : 3} fill="var(--x-f5f7fa)" />
+          <circle key={`p${i}`} cx={r[0].x} cy={r[0].y} r={3} fill="var(--x-f5f7fa)" />
         ),
       )}
       {jump && !compact && (() => {
         const j = jump as { i: number; d: number }
         const px = x(pts[j.i].t), py = y(pts[j.i].v)
-        const bx = Math.max(4, Math.min(W - 196, px - 190))
+        const bx = Math.max(4, Math.min(W - 220, px - 190))
         return (
           <g>
-            <line x1={px} y1={py} x2={px} y2={14} stroke="var(--x-ff8a8d)" />
+            <line x1={px} y1={py} x2={px} y2={46} stroke="var(--x-ff8a8d)" />
             <circle cx={px} cy={py} r="6" fill="var(--x-ff5a5f)" stroke="var(--x-0e1319)" strokeWidth="2.5" />
-            <rect x={bx} y="2" width="186" height="34" rx="6" fill="var(--x-1c0f11)" stroke="var(--x-44201f)" />
-            <text x={bx + 10} y="16" fill="var(--x-ff8a8d)" fontFamily="var(--font-plex-mono)" fontSize="10">
-              {shortDate(new Date(pts[j.i].t).toISOString()).toUpperCase()} · {j.d > 0 ? "+" : ""}{j.d.toFixed(1)}
+            <rect x={bx} y="2" width="216" height="44" rx="6" fill="var(--x-1c0f11)" stroke="var(--x-44201f)" />
+            <text x={bx + 10} y="19" fill="var(--x-ff8a8d)" fontFamily="var(--font-plex-mono)" fontSize="12">
+              {shortDate(new Date(pts[j.i].t).toISOString())} · {j.d > 0 ? "+" : ""}{j.d.toFixed(1)}
             </text>
-            <text x={bx + 10} y="29" fill="var(--x-f5f7fa)" fontSize="11">
+            <text x={bx + 10} y="36" fill="var(--x-f5f7fa)" fontSize="12">
               {cause ? (cause.summary.split(/[.,;]/)[0] ?? "").slice(0, 32) : "Largest single move"}
             </text>
           </g>
         )
       })()}
-      <circle cx={x(last.t)} cy={y(last.v)} r={compact ? 9 : 5} fill="var(--x-f5f7fa)" stroke="var(--x-0e1319)" strokeWidth={compact ? 4 : 2} />
-      <text x="6" y={H - 6} fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize={fs}>
+      <circle cx={x(last.t)} cy={y(last.v)} r={5} fill="var(--x-f5f7fa)" stroke="var(--x-0e1319)" strokeWidth={2} />
+      <text x="6" y={H - 6} fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize="12">
         {shortDate(new Date(t0).toISOString())}
       </text>
-      <text x={W - 4} y={H - 6} textAnchor="end" fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize={fs}>
+      <text x={W - 4} y={H - 6} textAnchor="end" fill="var(--x-7a8697)" fontFamily="var(--font-plex-mono)" fontSize="12">
         {shortDate(new Date(t1).toISOString())}
       </text>
     </svg>
+    </div>
   )
 }
 
@@ -156,7 +173,8 @@ export function biggestJump(points: SdiPoint[]): number | null {
   return best
 }
 
-/** Generic multi-line chart on a fixed 0..N x-axis (SPR burn-down, backtests). */
+/** Multi-line chart on a fixed 0..N x-axis (prices, SPR burn-down, backtests).
+ *  With `tip`, pointer or arrow keys read out the values at one position. */
 export function LineChart({
   series,
   height = 220,
@@ -164,32 +182,65 @@ export function LineChart({
   yMax,
   children,
   label,
+  tip,
 }: {
-  series: { values: number[]; color: string; width?: number; opacity?: number }[]
+  series: { values: number[]; color: string; width?: number; opacity?: number; fill?: boolean }[]
   height?: number
   yMin: number
   yMax: number
   children?: (sx: (i: number) => number, sy: (v: number) => number, W: number, H: number) => React.ReactNode
   label: string
+  tip?: (i: number) => string[]
 }) {
-  const W = 640, H = height, bottom = H - 22, top = 6
+  const [box, W] = useWidth()
+  const [at, setAt] = useState<number | null>(null)
+  const H = height, bottom = H - 22, top = 6
   const n = Math.max(...series.map((s) => s.values.length))
   const sx = (i: number) => (i / Math.max(1, n - 1)) * W
   const sy = (v: number) => bottom - ((v - yMin) / (yMax - yMin || 1)) * (bottom - top)
+  const clamp = (i: number) => Math.max(0, Math.min(n - 1, i))
+  const i = at == null || !tip || n < 2 ? null : clamp(at)
+  const line = (vals: number[]) => "M" + vals.map((v, k) => `${sx(k).toFixed(1)} ${sy(v).toFixed(1)}`).join(" L")
+  const onMove = (e: React.PointerEvent) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    setAt(clamp(Math.round(((e.clientX - r.left) / r.width) * (n - 1))))
+  }
+  const onKey = (e: React.KeyboardEvent) => {
+    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0
+    if (!d) return
+    e.preventDefault()
+    setAt((v) => clamp(v == null ? (d > 0 ? 0 : n - 1) : v + d))
+  }
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={label}>
-      {children?.(sx, sy, W, H)}
-      {series.map((s, k) => (
-        <path
-          key={k}
-          d={"M" + s.values.map((v, i) => `${sx(i).toFixed(1)} ${sy(v).toFixed(1)}`).join(" L")}
-          fill="none"
-          stroke={s.color}
-          strokeWidth={s.width ?? 2.5}
-          opacity={s.opacity ?? 1}
-          strokeLinejoin="round"
-        />
-      ))}
-    </svg>
+    <div
+      ref={box}
+      className="relative rounded-md"
+      {...(tip ? { tabIndex: 0, role: "group", "aria-label": `${label} Use the left and right arrow keys to read values.`, onPointerMove: onMove, onPointerDown: onMove, onPointerLeave: () => setAt(null), onBlur: () => setAt(null), onKeyDown: onKey } : {})}
+    >
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} role="img" aria-label={label}>
+        {children?.(sx, sy, W, H)}
+        {series.map((s, k) => (
+          <g key={k}>
+            {s.fill && s.values.length > 1 && <path d={`${line(s.values)} L${sx(s.values.length - 1)} ${bottom} L0 ${bottom} Z`} fill={s.color} fillOpacity="0.1" />}
+            <path d={line(s.values)} fill="none" stroke={s.color} strokeWidth={s.width ?? 2.5} opacity={s.opacity ?? 1} strokeLinejoin="round" />
+          </g>
+        ))}
+        {i != null && (
+          <g>
+            <line x1={sx(i)} x2={sx(i)} y1={top} y2={bottom} stroke="var(--x-94a0af)" />
+            {series.map((s, k) => s.values[i] != null && <circle key={k} cx={sx(i)} cy={sy(s.values[i])} r="4.5" fill={s.color} stroke="var(--x-0e1319)" strokeWidth="2" />)}
+          </g>
+        )}
+      </svg>
+      {i != null && tip && (
+        <div
+          role="status"
+          className="pointer-events-none absolute top-2 z-10 flex flex-col gap-0.5 whitespace-nowrap rounded-lg border border-edge bg-panel px-2.5 py-2 text-xs text-fg shadow-lg"
+          style={sx(i) > W / 2 ? { right: W - sx(i) + 10 } : { left: sx(i) + 10 }}
+        >
+          {tip(i).map((t, k) => <span key={k} className={k ? "font-mono" : "text-dim"}>{t}</span>)}
+        </div>
+      )}
+    </div>
   )
 }
